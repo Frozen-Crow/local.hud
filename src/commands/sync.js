@@ -2,13 +2,19 @@ import { hudHome } from '../core/plane.js';
 import { describeSync, forgetSync, lastSync, repository, syncCatalog } from '../core/sync.js';
 import { findRunning } from '../server/index.js';
 import { parseFlags } from '../utils/args.js';
+import { HudError } from '../utils/errors.js';
 
 /**
  * `hud sync`: bring the catalog up to date from GitHub.
  * `hud sync --built-in`: go back to the catalog that shipped with hud.
  */
 export async function syncCommand(argv) {
-  const flags = parseFlags(argv);
+  let flags;
+  try {
+    ({ flags } = parseFlags(argv, { boolean: ['built-in'] }));
+  } catch (err) {
+    throw new HudError(err.message, { hint: 'Run: hud --help' });
+  }
   const home = hudHome();
 
   if (flags['built-in']) {

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -7,7 +9,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { catalog } from '../src/core/catalog.js';
 import { prepareHome } from '../src/core/plane.js';
-import { startServer } from '../src/server/index.js';
+import { startServer, writeRuntime } from '../src/server/index.js';
 
 /**
  * The HUD server against real Docker: `HUD_IT=1 node --test test/hud.integration.test.js`
@@ -289,5 +291,44 @@ describe('the HUD server against a real plane', { skip: !enabled && 'set HUD_IT=
     assert.equal(ended.tools.find((t) => t.id === 'mail').state, 'stopped');
     assert.equal((await stopping).status, 200);
     await reader.cancel();
+  });
+  it('serves agents over MCP, acting through this HUD', async () => {
+    // `hud mcp` finds the HUD of its home the way `hud` does.
+    writeRuntime(home, server.port);
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url)), 'mcp'], {
+      env: { ...process.env, HUD_HOME: home, HUD_NO_OPEN: '1' },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    const answers = new Map();
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      const message = JSON.parse(line);
+      if (message.id !== undefined) answers.set(message.id, message);
+    });
+    let id = 0;
+    const ask = async (method, params) => {
+      const mine = (id += 1);
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: mine, method, params })}\n`);
+      for (let i = 0; i < 1200 && !answers.has(mine); i += 1) await new Promise((r) => setTimeout(r, 50));
+      return answers.get(mine);
+    };
+    const call = async (name, args = {}) => (await ask('tools/call', { name, arguments: args })).result;
+    try {
+      assert.equal((await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'it', version: '0' } })).result.serverInfo.name, 'local.hud');
+      assert.ok((await ask('tools/list')).result.tools.some((t) => t.name === 'start_tool'));
+      assert.match((await call('hud_status')).content[0].text, new RegExp(`plane "${PLANE}"`));
+
+      const started = await call('start_tool', { tool: 'redis', version: '7' });
+      assert.equal(started.isError, false, started.content[0].text);
+      assert.match(started.content[0].text, new RegExp(`redis://redis-7\\.${PLANE}\\.localhost:${6307 + OFFSET}/0`));
+      assert.equal((await tool('redis-7')).state, 'running', 'it really runs');
+      assert.ok((await state()).jobs.some((job) => job.title === 'Start Redis 7'), 'and the page sees it in Activity');
+      assert.match((await call('tool_logs', { tool: 'redis-7', lines: 20 })).content[0].text, /Ready to accept connections/i);
+      assert.equal((await call('remove_tool', { tool: 'redis-7' })).isError, false);
+      assert.equal((await tool('redis-7')).state, 'absent');
+    } finally {
+      child.stdin.end();
+      await new Promise((resolve) => child.once('exit', resolve));
+      sh('docker', ['volume', 'rm', '-f', `${PLANE}_redis-7-data`]);
+    }
   });
 });

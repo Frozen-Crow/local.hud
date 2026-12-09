@@ -39,6 +39,7 @@ network.
 | `hud stop` | Stop the HUD. The tools keep running |
 | `hud serve` | Run it in this terminal instead of in the background |
 | `hud sync` | Bring the catalog of tools up to date from GitHub |
+| `hud mcp` | Serve the HUD to AI agents over MCP. See below |
 
 ## The page
 
@@ -119,6 +120,20 @@ networks:
   hud:
     external: true
 ```
+
+## From an AI agent
+
+`hud mcp` is an MCP server, so an agent such as Claude Code can see what the
+plane runs, start the tool a project needs, read its logs, and write the
+project's `compose.yaml` with the right addresses:
+
+```sh
+claude mcp add --scope user local-hud -- hud mcp
+```
+
+An agent cannot delete data or read admin passwords: those stay on the page.
+[docs/agents.md](docs/agents.md) has the setup for other agents and the full
+list of what an agent can do.
 
 ## A MongoDB database per project
 

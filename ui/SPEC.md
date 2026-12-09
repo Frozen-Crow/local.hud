@@ -237,6 +237,7 @@ installation, so they describe the version that is running:
 | Page | File |
 | --- | --- |
 | Overview | `README.md` |
+| Use it from an AI agent | `docs/agents.md` |
 | Add a tool | `catalog/README.md` |
 | How the page works | `ui/SPEC.md` |
 | Contributing | `CONTRIBUTING.md` |
