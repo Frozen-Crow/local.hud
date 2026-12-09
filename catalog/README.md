@@ -270,7 +270,7 @@ A tool's logo is `<kind>.svg` beside its file: `postgres.svg` for
 ## Project databases
 
 A tool can give each project its own database and login on the shared server.
-MongoDB, PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse and CouchDB do. The tool
+MongoDB, PostgreSQL, TimescaleDB, pgvector, MySQL, MariaDB, ClickHouse and CouchDB do. The tool
 file's `projects:` section says how, as
 seven short scripts hud runs inside the tool's own container. There is no
 JavaScript to write.
@@ -395,7 +395,7 @@ name, a failed load, and remove. It checks the newest version of each tool;
 `HUD_VERSIONS=all` checks every one. It needs one entry in the test's `WRITE`
 list: how to write a record through the project's own login, and count them.
 
-A few things the seven that exist have learned:
+A few things the eight that exist have learned:
 
 - **Put nothing from a project into the script's text.** Check the name and
   key against what they may be (`[a-z0-9_]`, hex) at the top of the prelude;

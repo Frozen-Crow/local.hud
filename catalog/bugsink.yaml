@@ -1,0 +1,66 @@
+# Bugsink: error tracking that takes Sentry's SDKs, in one container.
+name: Bugsink
+summary: Error tracking that works with Sentry's SDKs, in one container. Kept in PostgreSQL.
+
+category: observability
+speaks: [sentry, http]
+for: [errors]
+
+versions: ["2.7.3"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: bugsink/bugsink:{{tag}}
+
+# base + version: 18302
+ports:
+  http: 18300
+
+# Its signing key and the admin's password, generated on first start.
+volumes:
+  config: /hud
+
+# The admin login is admin@example.com: Bugsink signs in by email.
+password_file: /hud/admin-password
+
+needs:
+  - engine: postgres
+    version: "18"
+    env:
+      DATABASE_URL: "postgresql://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}"
+
+service:
+  # The volume belongs to root; the image's own user could not write the keys.
+  user: "0:0"
+  environment:
+    PORT: "{{port}}"
+    BASE_URL: "http://{{host}}:{{port}}"
+    BEHIND_HTTPS_PROXY: "false"
+  entrypoint: ["bash", "-c"]
+  # The image's own start, after the keys exist.
+  command:
+    - |
+      for f in secret-key admin-password; do
+        [ -f /hud/$$f ] || { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /hud/$$f; chmod 400 /hud/$$f; }
+      done
+      export SECRET_KEY="$$(cat /hud/secret-key)" CREATE_SUPERUSER="admin@example.com:$$(cat /hud/admin-password)"
+      exec monofy bugsink-show-version '&&' bugsink-manage check --deploy --fail-level WARNING '&&'         bugsink-manage migrate snappea --database=snappea '&&' bugsink-manage migrate '&&' bugsink-manage prestart '&&'         gunicorn --config gunicorn.docker.conf.py --bind=0.0.0.0:{{port}} --access-logfile - bugsink.wsgi '|||' bugsink-runsnappea
+  healthcheck:
+    test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:{{port}}/health/ready')"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Bugsink
+    value: "http://{{host}}:{{port}}"
+    link: true
+  - label: Admin login
+    value: admin@example.com
+  - label: Admin password
+    value: "{{password}}"
+    secret: true
+
+usage:
+  intro: Sign in as admin@example.com, make a project, and give the app the DSN Bugsink shows for it. Sentry's SDKs read it as is.
+  environment:
+    SENTRY_DSN: "${SENTRY_DSN}"

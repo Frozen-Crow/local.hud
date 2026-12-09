@@ -1,0 +1,49 @@
+# SearXNG: a private metasearch engine, with a JSON API for agents.
+name: SearXNG
+summary: Private web search across many engines, with a JSON API for agents and RAG.
+
+category: search
+speaks: [http]
+for: [web-search]
+
+# ---- What runs --------------------------------------------------------------
+
+image: searxng/searxng:2026.12.6-410179429
+
+ports:
+  http: 18890
+
+# Its settings, with the secret it signs with, and its cache.
+volumes:
+  config: /etc/searxng
+  cache: /var/cache/searxng
+
+service:
+  environment:
+    GRANIAN_PORT: "{{port}}"
+    SEARXNG_BASE_URL: "http://{{host}}:{{port}}/"
+  entrypoint: ["sh", "-c"]
+  # The first start writes its settings: the defaults, a secret generated here,
+  # no rate limit (one person), and the JSON format agents ask for.
+  command:
+    - |
+      S=/etc/searxng/settings.yml
+      [ -f $$S ] || printf 'use_default_settings: true\nserver:\n  secret_key: "%s"\n  limiter: false\n  image_proxy: false\nsearch:\n  formats: [html, json]\n' \
+        "$$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" > $$S
+      exec /usr/local/searxng/entrypoint.sh
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}/healthz"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: SearXNG
+    value: "http://{{host}}:{{port}}"
+    link: true
+  - label: JSON API
+    value: "http://{{host}}:{{port}}/search?format=json&q="
+
+usage:
+  intro: It needs no login. Agents and RAG tools that support SearXNG take its address.
+  environment:
+    SEARXNG_URL: "http://{{host}}:{{port}}"

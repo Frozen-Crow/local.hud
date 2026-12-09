@@ -1,0 +1,54 @@
+# Langflow: a visual builder for LLM apps and agents, served as APIs.
+name: Langflow
+summary: Build LLM apps and agents visually, and call them as APIs. Kept in PostgreSQL.
+
+category: ai
+speaks: [http]
+for: [language-models, workflows]
+
+versions: ["1.14.0"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: langflowai/langflow:{{tag}}
+
+# base + version: 17861
+ports:
+  http: 17860
+
+# Its secret key and files. Flows and runs are in PostgreSQL.
+volumes:
+  config: /app/langflow
+
+needs:
+  - engine: postgres
+    version: "18"
+    env:
+      LANGFLOW_DATABASE_URL: "postgresql://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}"
+
+service:
+  environment:
+    LANGFLOW_HOST: 0.0.0.0
+    LANGFLOW_PORT: "{{port}}"
+    LANGFLOW_CONFIG_DIR: /app/langflow
+    # One person on 127.0.0.1: signed in automatically.
+    LANGFLOW_AUTO_LOGIN: "true"
+    LANGFLOW_SKIP_AUTH_AUTO_LOGIN: "true"
+    DO_NOT_TRACK: "true"
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/health"]
+    start_period: 180s
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Langflow
+    value: "http://{{host}}:{{port}}"
+    link: true
+  - label: API
+    value: "http://{{host}}:{{port}}/api/v1"
+
+usage:
+  intro: Build a flow, then call it from the project through its API address and the flow's id.
+  environment:
+    LANGFLOW_URL: "http://{{host}}:{{port}}"

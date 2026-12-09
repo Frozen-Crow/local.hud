@@ -1,0 +1,48 @@
+# Arize Phoenix: traces and evaluations for LLM applications, over OpenTelemetry.
+name: Phoenix
+summary: Traces, evals and prompts for LLM apps, sent over OpenTelemetry. Kept in PostgreSQL.
+
+category: observability
+speaks: [otlp, grpc, http]
+for: [traces, language-models]
+
+# ---- What runs --------------------------------------------------------------
+
+image: arizephoenix/phoenix:22.2.0
+
+ports:
+  http: 16006
+  grpc: 16317
+
+# Before it starts, hud gives it a database and login of its own on PostgreSQL
+# 18 (see "Tools that need another" in catalog/README.md).
+needs:
+  - engine: postgres
+    version: "18"
+    env:
+      PHOENIX_SQL_DATABASE_URL: "postgresql://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}"
+
+service:
+  environment:
+    PHOENIX_PORT: "{{port}}"
+    PHOENIX_GRPC_PORT: "{{ports.grpc}}"
+  # The image has no shell, so the check runs in its own Python.
+  healthcheck:
+    test: ["CMD", "/usr/bin/python3.13", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:{{port}}/healthz')"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Phoenix
+    value: "http://{{host}}:{{port}}"
+    link: true
+  - label: OTLP over HTTP
+    value: "http://{{host}}:{{port}}/v1/traces"
+  - label: OTLP over gRPC
+    value: "http://{{host}}:{{ports.grpc}}"
+
+usage:
+  intro: Phoenix's and OpenInference's instrumentation read the collector address. Give each project its own Phoenix project name.
+  environment:
+    PHOENIX_COLLECTOR_ENDPOINT: "http://{{host}}:{{port}}"
+    PHOENIX_PROJECT_NAME: my-project

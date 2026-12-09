@@ -1,0 +1,67 @@
+# LiteLLM: one OpenAI-compatible gateway in front of every model provider.
+name: LiteLLM
+summary: One OpenAI-compatible gateway for every model provider, with keys and spend per project.
+
+category: ai
+speaks: [openai, http]
+for: [language-models]
+
+versions: ["1.113.0"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: ghcr.io/berriai/litellm:v{{tag}}
+
+# base + version: 14001
+ports:
+  http: 14000
+
+volumes:
+  config: /hud
+
+# The master key, which signs in to its admin page as "admin" and makes keys.
+# It is generated on first start (see command).
+password_file: /hud/master-key
+
+# Models, keys and spend are kept in a PostgreSQL database of its own.
+needs:
+  - engine: postgres
+    version: "18"
+    env:
+      DATABASE_URL: "postgresql://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}"
+
+service:
+  # The volume belongs to root; the image's own user could not write the key.
+  user: "0:0"
+  environment:
+    # Models added on its page are kept in the database.
+    STORE_MODEL_IN_DB: "True"
+  entrypoint: ["sh", "-c"]
+  command:
+    - |
+      K=/hud/master-key
+      [ -f $$K ] || { printf 'sk-%s' "$$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" > $$K; chmod 400 $$K; }
+      LITELLM_MASTER_KEY="$$(cat $$K)" exec /app/docker-entrypoint.sh --port {{port}}
+  healthcheck:
+    test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:{{port}}/health/liveliness')\""]
+    start_period: 180s
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Admin page
+    value: "http://{{host}}:{{port}}/ui"
+    link: true
+  - label: OpenAI-compatible API
+    value: "http://{{host}}:{{port}}/v1"
+  - label: Master key
+    value: "{{password}}"
+    secret: true
+
+usage:
+  intro: >-
+    Add models on its admin page (sign in as admin, with the master key), then
+    make a virtual key per project. Any OpenAI client works with it.
+  environment:
+    OPENAI_BASE_URL: "http://{{host}}:{{port}}/v1"
+    OPENAI_API_KEY: "${LITELLM_KEY}"

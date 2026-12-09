@@ -28,7 +28,7 @@ categories:
     about: Files and other objects.
   ai:
     name: AI
-    about: Language models and embeddings, run on this machine.
+    about: Language models, and what AI features and agents use, run on this machine.
   observability:
     name: Observability
     about: Traces, metrics and logs from what you are building.
@@ -85,6 +85,8 @@ speaks:
   otlp: OpenTelemetry (OTLP)
   ollama: Ollama API
   openai: OpenAI API
+  sentry: Sentry SDKs
+  cdp: Chrome DevTools Protocol
   http: HTTP API
 
 # One or more per tool: `for`. What people reach for it to do.
@@ -114,5 +116,10 @@ for:
   embeddings: Embeddings
   iot: Devices and IoT
   mocking: Mocking APIs
+  errors: Error tracking
+  experiments: Experiment tracking
+  web-search: Web search
+  browser-automation: Browser automation
+  document-parsing: Reading documents
   scheduling: Scheduled jobs
   inspecting: Looking into data

@@ -52,6 +52,13 @@ const WRITE = {
     count: (tool, url) => Number(sh('docker', ['exec', '-i', tool.container, 'psql', '-tA', url, '-c', 'SELECT count(*) FROM things']).stdout.trim()),
     other: (tool, url, otherDb) => sh('docker', ['exec', '-i', tool.container, 'psql', '-v', 'ON_ERROR_STOP=1', url.replace(/\/[^/]+$/, `/${otherDb}`), '-c', 'SELECT 1']),
   },
+  // A vector column, so the saved copy has to bring the extension's type back.
+  pgvector: {
+    write: (tool, url) => sh('docker', ['exec', '-i', tool.container, 'psql', '-v', 'ON_ERROR_STOP=1', url, '-c',
+      "CREATE TABLE things (id int, embedding vector(3)); INSERT INTO things VALUES (1, '[1,2,3]');"]),
+    count: (tool, url) => Number(sh('docker', ['exec', '-i', tool.container, 'psql', '-tA', url, '-c', "SELECT count(*) FROM things WHERE embedding <-> '[1,2,3]' = 0"]).stdout.trim()),
+    other: (tool, url, otherDb) => sh('docker', ['exec', '-i', tool.container, 'psql', '-v', 'ON_ERROR_STOP=1', url.replace(/\/[^/]+$/, `/${otherDb}`), '-c', 'SELECT 1']),
+  },
   clickhouse: (() => {
     const run = (tool, url, query) => {
       const u = new URL(url);

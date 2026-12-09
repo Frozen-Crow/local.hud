@@ -1,0 +1,39 @@
+# Docling Serve: documents in, text and structure out, for RAG and agents.
+name: Docling
+summary: Turns PDFs, Office files and scans into Markdown and JSON, for RAG and agents. A 5 GB image.
+
+category: ai
+speaks: [http]
+for: [document-parsing]
+
+versions: ["1.41.0"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: ghcr.io/docling-project/docling-serve-cpu:v{{tag}}
+
+# base + version: 15102
+ports:
+  http: 15101
+
+service:
+  command: ["docling-serve", "run", "--host", "0.0.0.0", "--port", "{{port}}", "--enable-ui"]
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/health"]
+    start_period: 180s
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Try it
+    value: "http://{{host}}:{{port}}/ui"
+    link: true
+  - label: API
+    value: "http://{{host}}:{{port}}/v1"
+  - label: API reference
+    value: "http://{{host}}:{{port}}/docs"
+
+usage:
+  intro: It needs no login and keeps nothing. Send a file or a URL to /v1/convert/file or /v1/convert/source.
+  environment:
+    DOCLING_URL: "http://{{host}}:{{port}}"

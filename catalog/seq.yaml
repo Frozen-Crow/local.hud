@@ -1,0 +1,44 @@
+# Seq: structured log search, with OpenTelemetry and CLEF ingestion.
+name: Seq
+summary: Search and graph structured logs and traces. Free for one person; a license for teams.
+
+category: observability
+speaks: [otlp, http]
+for: [logs, traces]
+
+# ---- What runs --------------------------------------------------------------
+
+image: datalust/seq:2026.2.17775
+
+ports:
+  http: 25341
+
+volumes:
+  data: /data
+
+service:
+  environment:
+    ACCEPT_EULA: "Y"
+    # One person on 127.0.0.1: no sign-in.
+    SEQ_FIRSTRUN_NOAUTHENTICATION: "true"
+    SEQ_API_LISTENURIS: "http://0.0.0.0:{{port}}"
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/health"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Seq
+    value: "http://{{host}}:{{port}}"
+    link: true
+  - label: OTLP over HTTP
+    value: "http://{{host}}:{{port}}/ingest/otlp"
+  - label: Seq's own format (CLEF)
+    value: "http://{{host}}:{{port}}"
+
+usage:
+  intro: Send logs and traces over OTLP, or with a Seq sink (Serilog, seqlog, pino-seq). Tag them with the project's name.
+  environment:
+    OTEL_EXPORTER_OTLP_ENDPOINT: "http://{{host}}:{{port}}/ingest/otlp"
+    OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+    SEQ_SERVER_URL: "http://{{host}}:{{port}}"

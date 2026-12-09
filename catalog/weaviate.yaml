@@ -1,0 +1,53 @@
+# Weaviate: a vector database with hybrid (vector and keyword) search.
+name: Weaviate
+summary: A vector database with hybrid search, which can call Ollama. One collection prefix per project.
+
+category: search
+model: vector
+speaks: [http, grpc]
+for: [vector-search, full-text-search]
+
+versions: ["1.41.2"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: semitechnologies/weaviate:{{tag}}
+
+# base + version: 18091 and 15052
+ports:
+  http: 18090
+  grpc: 15051
+
+volumes:
+  data: /var/lib/weaviate
+
+service:
+  command: ["--host", "0.0.0.0", "--port", "{{port}}", "--scheme", "http"]
+  environment:
+    PERSISTENCE_DATA_PATH: /var/lib/weaviate
+    GRPC_PORT: "{{ports.grpc}}"
+    # No login: it listens on 127.0.0.1.
+    AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"
+    # The node's name is part of its data, so it must not change.
+    CLUSTER_HOSTNAME: node1
+    DEFAULT_VECTORIZER_MODULE: none
+    # Embeddings and answers from Ollama, when a collection asks for them.
+    ENABLE_MODULES: text2vec-ollama,generative-ollama
+    QUERY_DEFAULTS_LIMIT: "25"
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}/v1/.well-known/ready"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: HTTP
+    value: "http://{{host}}:{{port}}"
+  - label: gRPC
+    value: "{{host}}:{{ports.grpc}}"
+
+usage:
+  intro: It needs no login. Weaviate's clients take the HTTP and gRPC addresses. Give each project its own collection names.
+  environment:
+    WEAVIATE_HTTP_HOST: "{{host}}"
+    WEAVIATE_HTTP_PORT: "{{port}}"
+    WEAVIATE_GRPC_PORT: "{{ports.grpc}}"

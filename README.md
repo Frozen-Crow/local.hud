@@ -22,6 +22,11 @@ tools keep running through an update, and their data stays where it was.
 released, without updating local.hud itself. `hud --version` says which
 version you have.
 
+Right after a release, npm can answer `No matching version found` for a few
+minutes, because it remembers the list of versions from before. Add
+`--prefer-online` to make it ask again:
+`npm install -g local.hud@latest --prefer-online`.
+
 **Coming from 0.2?** Update rather than sync. 0.3.0 brings a database per
 project to PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse and CouchDB,
 tools that keep their data on another (Unleash on PostgreSQL), and 18 new
@@ -77,7 +82,8 @@ a choice of what the cards are grouped by.
 - The detail panel has the connection details (passwords stay hidden until you
   copy them), a compose example for projects, and the tool's logs.
 - For the databases that keep one per project (MongoDB, PostgreSQL,
-  TimescaleDB, MySQL, MariaDB, ClickHouse and CouchDB) the panel also lists every project database
+  TimescaleDB, pgvector, MySQL, MariaDB, ClickHouse and CouchDB) the panel
+  also lists every project database
   with its size, how many documents or rows it holds and the age of its saved
   copy. You can create one, save it into its folder, copy its connection
   string, or delete it.
@@ -98,14 +104,14 @@ or a version is a pull request with that one file.
 
 | | Tools |
 | --- | --- |
-| Databases | ClickHouse, CouchDB, InfluxDB 3, MariaDB 12 to 10, MongoDB 8 to 6, MySQL 9 and 8, Neo4j 2026 and 5, PostgreSQL 19 to 16, TimescaleDB 18 to 16 |
+| Databases | ClickHouse, CouchDB, InfluxDB 3, MariaDB 12 to 10, MongoDB 8 to 6, MySQL 9 and 8, Neo4j 2026 and 5, pgvector 19 to 16, PostgreSQL 19 to 16, TimescaleDB 18 to 16 |
 | Caches | Dragonfly, Memcached, Redis 8 and 7, Valkey 9 and 8 |
-| Search | Chroma, Elasticsearch 9 and 8, Meilisearch, OpenSearch 3 and 2, Qdrant, Typesense |
+| Search | Chroma, Elasticsearch 9 and 8, Meilisearch, OpenSearch 3 and 2, Qdrant, SearXNG, Typesense, Weaviate |
 | Messaging | Kafka, Mosquitto (MQTT), NATS, RabbitMQ 4 and 3, Redpanda |
 | Storage | Azurite (Azure Storage), Cloud Storage emulator (fake-gcs-server), S3 storage (RustFS) |
-| AI | Ollama |
-| Observability | OpenTelemetry (Grafana, Tempo, Prometheus, Loki) |
-| Platform services | Keycloak, a mail catcher (smtp4dev), Moto (AWS services), Temporal, Unleash |
+| AI | Browserless, Docling, Langflow, LiteLLM, MLflow, Ollama, Open WebUI |
+| Observability | Bugsink, Jaeger, OpenTelemetry (Grafana, Tempo, Prometheus, Loki), Phoenix, Seq |
+| Platform services | Keycloak, a mail catcher (smtp4dev), Moto (AWS services), n8n, Temporal, Unleash |
 | Developer tools | Adminer, Kafka UI, pgAdmin, Redis Insight, WireMock |
 
 The page is the list that counts: it shows what the catalog you are running
@@ -161,8 +167,8 @@ list of what an agent can do.
 
 ## A database per project
 
-MongoDB, PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse and CouchDB go
-one step further: each project gets a database and login of its own on the shared
+MongoDB, PostgreSQL, TimescaleDB, pgvector, MySQL, MariaDB, ClickHouse and
+CouchDB go one step further: each project gets a database and login of its own on the shared
 server. A project declares the tool as a
 service, and Docker Compose calls `hud` for it on `up`, `stop` and `down`.
 With MongoDB:
@@ -203,7 +209,7 @@ and keep the saved copy in the tool's own format:
 | `engine` | Saved copy |
 | --- | --- |
 | `mongo` | `.hud/mongo/current.archive.gz`, from mongodump |
-| `postgres`, `timescaledb` | `.hud/<engine>/current.dump`, from pg_dump |
+| `postgres`, `timescaledb`, `pgvector` | `.hud/<engine>/current.dump`, from pg_dump |
 | `mysql`, `mariadb` | `.hud/<engine>/current.sql.gz`, from mysqldump |
 | `clickhouse` | `.hud/clickhouse/current.tar`, ClickHouse's own backup |
 | `couchdb` | `.hud/couchdb/current.jsonl.gz`, one document per line, with its revisions and attachments |
@@ -285,8 +291,9 @@ folder with `HUD_ADOPT=1 docker compose up`.
   and derives everything else from them: the plane's Compose file, the cards,
   and the versions a project can ask for. A copy synced from GitHub is kept in
   `~/.hud/catalog` and read on top of the one that shipped.
-- **A tool that needs another**, such as Unleash and Keycloak on PostgreSQL,
-  gets a database of its own there before it starts, like a project does. Its login
+- **A tool that needs another**, such as Unleash, Keycloak, n8n or Open WebUI
+  on PostgreSQL, gets a database of its own there before it starts, like a
+  project does. Its login
   and variables are in `~/.hud/tools/<id>/`.
 - **The plane** is a Compose project named `hud`, written to
   `~/.hud/compose.yaml`, with one service per tool and version. A tool starts

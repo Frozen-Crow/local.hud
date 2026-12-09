@@ -1,0 +1,44 @@
+# Browserless: headless Chrome over WebSockets, for Puppeteer, Playwright and agents.
+name: Browserless
+summary: Headless Chrome over a WebSocket, for Puppeteer, Playwright, scraping and agents.
+
+category: ai
+speaks: [cdp, http]
+for: [browser-automation]
+
+versions: ["2.65.1"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: ghcr.io/browserless/chromium:v{{tag}}
+
+# base + version: 13032
+ports:
+  http: 13030
+
+service:
+  environment:
+    PORT: "{{port}}"
+    # Five browsers at once, a minute each.
+    CONCURRENT: "5"
+    TIMEOUT: "60000"
+  # Chrome needs more shared memory than Docker's default.
+  shm_size: 1gb
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/json/version"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Docs
+    value: "http://{{host}}:{{port}}/docs"
+    link: true
+  - label: Puppeteer (browserWSEndpoint)
+    value: "ws://{{host}}:{{port}}"
+  - label: Playwright (connectOverCDP)
+    value: "ws://{{host}}:{{port}}"
+
+usage:
+  intro: It needs no token. Puppeteer connects with puppeteer.connect({ browserWSEndpoint }), Playwright with chromium.connectOverCDP.
+  environment:
+    BROWSER_WS_ENDPOINT: "ws://{{host}}:{{port}}"

@@ -1,0 +1,51 @@
+# Open WebUI: a chat page for local and hosted models, in front of Ollama.
+name: Open WebUI
+summary: A chat page for the models in Ollama and any OpenAI-compatible API. Kept in PostgreSQL.
+
+category: ai
+speaks: [http, openai]
+for: [language-models]
+
+# ---- What runs --------------------------------------------------------------
+
+image: ghcr.io/open-webui/open-webui:v0.14.0
+
+ports:
+  http: 13080
+
+# Uploads, its signing key and the embedding models it downloads. Chats and
+# settings are in PostgreSQL.
+volumes:
+  data: /app/backend/data
+
+# Before it starts, hud gives it a database and login of its own on PostgreSQL
+# 18 (see "Tools that need another" in catalog/README.md).
+needs:
+  - engine: postgres
+    version: "18"
+    env:
+      DATABASE_URL: "postgresql://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}"
+
+service:
+  environment:
+    PORT: "{{port}}"
+    WEBUI_URL: "http://{{host}}:{{port}}"
+    # One person on 127.0.0.1: no sign-in. It cannot be turned on later
+    # without starting over, which is how Open WebUI works.
+    WEBUI_AUTH: "False"
+    # Generated on first start, in the volume, so sessions last a new container.
+    WEBUI_SECRET_KEY_FILE: /app/backend/data/.webui_secret_key
+    # Ollama on this plane, at its address on the hud plane. Change it under
+    # Admin settings, Connections, if yours is elsewhere.
+    OLLAMA_BASE_URL: "http://ollama.{{plane}}.localhost:21434"
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/health"]
+    start_period: 180s
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# Nothing to add to a project: it is a page for people.
+connect:
+  - label: Open WebUI
+    value: "http://{{host}}:{{port}}"
+    link: true

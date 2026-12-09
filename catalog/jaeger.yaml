@@ -1,0 +1,91 @@
+# Jaeger: distributed tracing, OTLP in and a page to follow requests.
+name: Jaeger
+summary: Distributed tracing, small and quick. Send traces over OTLP; it keeps the last 100,000 in memory.
+
+category: observability
+speaks: [otlp, grpc, http]
+for: [traces]
+
+versions: ["2.23.0"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: jaegertracing/jaeger:{{tag}}
+
+# base + version: 26688, 24319 and 24320
+ports:
+  ui: 26686
+  grpc: 24317
+  http: 24318
+
+service:
+  # Where it writes the configuration below, which also holds its ports.
+  tmpfs:
+    - /tmp
+  entrypoint: ["sh", "-c"]
+  command:
+    - |
+      cat > /tmp/hud.yaml <<'YAML'
+      service:
+        extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+        pipelines:
+          traces:
+            receivers: [otlp]
+            processors: [batch]
+            exporters: [jaeger_storage_exporter]
+      extensions:
+        jaeger_query:
+          storage:
+            traces: memstore
+          http:
+            endpoint: 0.0.0.0:{{port}}
+          grpc:
+            endpoint: 0.0.0.0:16685
+          # MCP tools for agents, at /api/ai/mcp/.
+          ai:
+            mcp: {}
+        jaeger_storage:
+          backends:
+            memstore:
+              memory:
+                max_traces: 100000
+        healthcheckv2:
+          use_v2: true
+          http:
+            endpoint: 0.0.0.0:13133
+      receivers:
+        otlp:
+          protocols:
+            grpc:
+              endpoint: 0.0.0.0:{{ports.grpc}}
+            http:
+              endpoint: 0.0.0.0:{{ports.http}}
+      processors:
+        batch: {}
+      exporters:
+        jaeger_storage_exporter:
+          trace_storage: memstore
+      YAML
+      exec /cmd/jaeger/jaeger-linux --config /tmp/hud.yaml
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:13133/status"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Jaeger
+    value: "http://{{host}}:{{port}}"
+    link: true
+  - label: OTLP over gRPC
+    value: "http://{{host}}:{{ports.grpc}}"
+  - label: OTLP over HTTP
+    value: "http://{{host}}:{{ports.http}}"
+  - label: MCP, for agents
+    value: "http://{{host}}:{{port}}/api/ai/mcp/"
+
+usage:
+  intro: Point the project's OpenTelemetry SDK here, and give it a service name of its own.
+  environment:
+    OTEL_EXPORTER_OTLP_ENDPOINT: "http://{{host}}:{{ports.http}}"
+    OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+    OTEL_SERVICE_NAME: my-project

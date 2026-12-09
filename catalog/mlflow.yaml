@@ -1,0 +1,50 @@
+# MLflow: experiment tracking, a model registry and LLM tracing.
+name: MLflow
+summary: Experiment tracking, a model registry and LLM tracing. Give each project an experiment.
+
+category: ai
+speaks: [http]
+for: [experiments, traces]
+
+versions: ["3.18.1"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: ghcr.io/mlflow/mlflow:v{{tag}}
+
+# base + version: 15003
+ports:
+  http: 15000
+
+# Runs and models in a SQLite file, and the artifacts it serves. The image has
+# no PostgreSQL driver, so it keeps them itself.
+volumes:
+  data: /mlflow
+
+service:
+  command:
+    - mlflow
+    - server
+    - --host=0.0.0.0
+    - --port={{port}}
+    - --backend-store-uri=sqlite:////mlflow/mlflow.db
+    - --artifacts-destination=/mlflow/artifacts
+    - --serve-artifacts
+    # Its guard against DNS rebinding stays on, and knows its own name.
+    - --allowed-hosts={{host}}:{{port}},{{host}},localhost:{{port}},127.0.0.1:{{port}}
+    - --cors-allowed-origins=http://{{host}}:{{port}}
+  healthcheck:
+    test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:{{port}}/health')"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: MLflow
+    value: "http://{{host}}:{{port}}"
+    link: true
+
+usage:
+  intro: It needs no login. Give each project its own experiment name.
+  environment:
+    MLFLOW_TRACKING_URI: "http://{{host}}:{{port}}"
+    MLFLOW_EXPERIMENT_NAME: my-project

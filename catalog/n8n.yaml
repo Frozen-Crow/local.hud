@@ -1,0 +1,59 @@
+# n8n: workflow automation with AI steps, kept in PostgreSQL.
+name: n8n
+summary: Workflow automation with hundreds of integrations and AI steps. Kept in PostgreSQL.
+
+category: platform
+speaks: [http]
+for: [workflows, scheduling]
+
+versions: ["3.5.5"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: n8nio/n8n:{{tag}}
+
+# base + version: 15681
+ports:
+  http: 15678
+
+# The key it encrypts credentials with, generated on first start.
+volumes:
+  data: /home/node/.n8n
+
+# Workflows, credentials and runs are in a PostgreSQL database of its own.
+needs:
+  - engine: postgres
+    version: "18"
+    env:
+      DB_POSTGRESDB_HOST: "{{host}}"
+      DB_POSTGRESDB_PORT: "{{port}}"
+      DB_POSTGRESDB_DATABASE: "{{tenant}}"
+      DB_POSTGRESDB_USER: "{{tenant}}"
+      DB_POSTGRESDB_PASSWORD: "{{tenant_password}}"
+
+service:
+  environment:
+    DB_TYPE: postgresdb
+    N8N_PORT: "{{port}}"
+    N8N_HOST: "{{host}}"
+    N8N_PROTOCOL: http
+    WEBHOOK_URL: "http://{{host}}:{{port}}/"
+    # Plain http on 127.0.0.1, so its cookie cannot require https.
+    N8N_SECURE_COOKIE: "false"
+    N8N_DIAGNOSTICS_ENABLED: "false"
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}/healthz"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: n8n
+    value: "http://{{host}}:{{port}}"
+    link: true
+  - label: Webhooks
+    value: "http://{{host}}:{{port}}/webhook/"
+
+usage:
+  intro: The first visit makes the owner's account. Projects call workflows through their webhook addresses.
+  environment:
+    N8N_WEBHOOK_URL: "http://{{host}}:{{port}}/webhook/"

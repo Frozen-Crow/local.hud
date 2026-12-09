@@ -64,7 +64,7 @@ test('up refuses an engine whose tool file gives projects no database of their o
   const result = provider('up', ['--engine=redis', '--version=7']);
   assert.equal(result.status, 1);
   assert.deepEqual(result.messages, [
-    { type: 'error', message: 'hud: engine "redis" cannot give a project its own database (it can on: clickhouse, couchdb, mariadb, mongo, mysql, postgres, timescaledb)' },
+    { type: 'error', message: 'hud: engine "redis" cannot give a project its own database (it can on: clickhouse, couchdb, mariadb, mongo, mysql, pgvector, postgres, timescaledb)' },
   ]);
   assert.match(provider('up', ['--engine=oracle', '--version=1']).messages[0].message, /engine "oracle" cannot give/);
 });
