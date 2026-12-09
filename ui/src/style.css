@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+/*
+ * Every colour in the HUD is one of these tokens. Components use the Tailwind
+ * names from the @theme block below (bg-surface, text-muted, border-line…) and
+ * never a hex value, so both themes stay consistent.
+ *
+ * Status colours (ok, warn, bad) mean a state. The accent means "this is the
+ * HUD" and "this is the main action", never a state.
+ */
+:root {
+  --hud-bg: #f3f5f6;
+  --hud-surface: #ffffff;
+  --hud-sunken: #e9eef1;
+  --hud-ink: #15212b;
+  --hud-muted: #53636f;
+  --hud-line: #d3dae0;
+  --hud-accent: #0a7c76;
+  --hud-accent-ink: #ffffff;
+  --hud-accent-soft: #dcefec;
+  --hud-ok: #1b7a43;
+  --hud-ok-soft: #ddf1e4;
+  --hud-warn: #8f5500;
+  --hud-warn-soft: #fbebcf;
+  --hud-bad: #b42318;
+  --hud-bad-soft: #fbeae7;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --hud-bg: #0e151b;
+    --hud-surface: #151f27;
+    --hud-sunken: #0a1015;
+    --hud-ink: #e2e9ee;
+    --hud-muted: #94a4b0;
+    --hud-line: #283642;
+    --hud-accent: #55cfc4;
+    --hud-accent-ink: #06211f;
+    --hud-accent-soft: #12302f;
+    --hud-ok: #6fd39a;
+    --hud-ok-soft: #12301f;
+    --hud-warn: #f2b866;
+    --hud-warn-soft: #3a2a0e;
+    --hud-bad: #ff8e84;
+    --hud-bad-soft: #381a18;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--hud-bg);
+  --color-surface: var(--hud-surface);
+  --color-sunken: var(--hud-sunken);
+  --color-ink: var(--hud-ink);
+  --color-muted: var(--hud-muted);
+  --color-line: var(--hud-line);
+  --color-accent: var(--hud-accent);
+  --color-accent-ink: var(--hud-accent-ink);
+  --color-accent-soft: var(--hud-accent-soft);
+  --color-ok: var(--hud-ok);
+  --color-ok-soft: var(--hud-ok-soft);
+  --color-warn: var(--hud-warn);
+  --color-warn-soft: var(--hud-warn-soft);
+  --color-bad: var(--hud-bad);
+  --color-bad-soft: var(--hud-bad-soft);
+
+  /* System fonts only: the HUD has to work with no network. */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    background: var(--hud-bg);
+    color: var(--hud-ink);
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    min-height: 100dvh;
+  }
+  :focus-visible {
+    outline: 2px solid var(--hud-accent);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

@@ -1,0 +1,218 @@
+# local.hud
+
+One page to provision, monitor and manage the dev tools your projects share.
+
+Instead of a MongoDB, a Redis, a Temporal and a mail catcher in every project's
+compose file, each runs once on this machine. The HUD is where you start and
+stop them, see what they use, read their logs and manage the databases on them.
+
+## Install
+
+Needs Node 20 or newer and Docker with a recent Docker Compose.
+
+```sh
+npm install   # also builds the page
+npm link      # puts `hud` on your PATH
+hud           # starts the HUD and opens http://hud.localhost:4830
+```
+
+`hud` starts a small server in the background and opens the page. The server
+talks to Docker and does nothing while no page is open. Starting it also sets
+the machine up: it writes `~/.hud/compose.yaml` and creates the shared Docker
+network.
+
+| Command | |
+| --- | --- |
+| `hud` | Open the HUD, starting it if needed |
+| `hud status` | Say whether it is running, and where |
+| `hud stop` | Stop the HUD. The tools keep running |
+| `hud serve` | Run it in this terminal instead of in the background |
+
+## The page
+
+Every tool has a card with its state, address, CPU, memory and uptime.
+
+- **Provision** starts a tool for the first time (and downloads its image if
+  needed). **Stop** and **Start** keep its data.
+- **Remove** takes the container away and keeps the data. **Delete with all
+  data** removes both, after you type the tool's name.
+- The detail panel has the connection details (passwords stay hidden until you
+  copy them), a compose example for projects, and the tool's logs.
+- For MongoDB the panel also lists every project database with its size,
+  document count and the age of its saved copy. You can create one, save it
+  into its folder, copy its connection string, or delete it.
+- **Activity** shows what was asked of the HUD and how it ended.
+- If Docker is not running the page says so, and on macOS offers to start it.
+
+## The tools
+
+| Tool | Address | Projects get |
+| --- | --- | --- |
+| MongoDB 8, 7, 6 | `mongo-8.hud.localhost:27108`, `…:27107`, `…:27106` | A database and login each (see below) |
+| PostgreSQL 16 | `postgres-16.hud.localhost:54316` | One shared server and its login |
+| Redis 7 | `redis://redis-7.hud.localhost:6307/0` | A database number each, 0 to 63 |
+| Temporal | `temporal.hud.localhost:17233`, UI on `:18233` | A namespace each |
+| Mail catcher (smtp4dev) | SMTP `mail.hud.localhost:10025`, inbox on `:15080` | One inbox for everything |
+
+Every address works unchanged from a container on the `hud` network and from an
+app run directly on this machine: the name resolves to the container inside
+the network and to 127.0.0.1 outside it, and each port has the same number in
+both places. Ports are published on 127.0.0.1 only.
+
+A project reaches a tool by joining the network:
+
+```yaml
+services:
+  api:
+    environment:
+      REDIS_URL: redis://redis-7.hud.localhost:6307/3
+    networks: [default, hud]
+
+networks:
+  hud:
+    external: true
+```
+
+## A MongoDB database per project
+
+MongoDB goes one step further. A project declares it as a service, and Docker
+Compose calls `hud` for it on `up`, `stop` and `down`:
+
+```yaml
+services:
+  api:
+    build: .
+    depends_on: [mongodb]         # receives MONGODB_URI and MONGODB_URL
+    env_file:
+      - path: .hud/env            # the same values, see "Why env_file" below
+        required: false
+    networks: [default, hud]
+
+  mongodb:
+    provider:
+      type: hud
+      options:
+        engine: mongo
+        version: "7"              # 6, 7 or 8
+    volumes:
+      - ./.hud:/hud               # this project's data folder
+
+networks:
+  hud:
+    external: true
+```
+
+| Compose runs | hud does |
+| --- | --- |
+| `up` | Starts that MongoDB if it is not running. Creates the project's database login. Loads `.hud/mongo/current.archive.gz` if the database is empty. Writes `.hud/env`. |
+| `stop`, `down` | Saves the database to `.hud/mongo/current.archive.gz`. |
+
+The database stays on the plane after `down`. The archive is the copy that
+belongs to the project: it survives the plane being destroyed, and it can be
+copied to another machine or another project.
+
+- **`volumes`** names the project's data folder. Nothing is mounted anywhere:
+  Compose resolves the path and hands it to hud, so it is right even when
+  `docker compose -f` is run from another directory.
+- **The variable name** is the service name plus `_URI`. A service called
+  `mongodb` gives `MONGODB_URI`. For any other name, add `env: DATABASE_URL`
+  under `options`.
+- **Apps run on the host** read the same connection string from `.hud/env`:
+  `node --env-file=.hud/env server.js`.
+
+Rules it keeps:
+
+- An archive is loaded only into an empty database.
+- A failed load leaves the database empty, so the next `up` tries again.
+- A failed dump never replaces the archive.
+- An empty database never replaces an archive.
+- A save problem never fails `docker compose down`. It is reported as a warning.
+- A login can use its own database and nothing else on the server.
+
+### Why `env_file`
+
+Compose decides whether to recreate a container before it asks hud for the
+connection string. If the string only arrives from hud, Compose sees a change
+every time and recreates the service on every `docker compose up`. Reading
+`.hud/env` gives Compose the same values up front, so a running container is
+left alone. Without `env_file` everything still works; the service is just
+recreated on each `up`.
+
+When the connection string itself changes (another MongoDB version, a reset
+login), Compose has already decided to keep the old container. hud then stops
+that `up` once and asks you to run it again.
+
+Use a service name without hyphens or dots. Compose turns `my-db` into
+`MY-DB_URI`, which no shell can read. hud adds a usable `MY_DB_URI` beside it,
+but such a service is recreated on each `up`.
+
+### The data folder
+
+```
+.hud/
+├── .gitignore               keeps the folder out of git
+├── env                      connection strings, rewritten on every up
+└── mongo/
+    ├── tenant.json          this project's database login
+    └── current.archive.gz   the last save
+```
+
+The login is a generated password for a server that listens on 127.0.0.1 only.
+It is stored here, readable by you alone, so the project keeps the same
+connection string when the plane is rebuilt. A database created from the HUD
+without a folder gets one under `~/.hud/databases/`.
+
+### Two folders, one project name
+
+The database is named after the Compose project (`site-a` becomes `site_a`),
+and it remembers the folder it was created for. If a second folder comes up
+with the same project name, for example another worktree of the same repo, hud
+refuses rather than share one database between them. Give the second copy its
+own name (`docker compose -p site-a-fix up`), or move the database to the new
+folder with `HUD_ADOPT=1 docker compose up`.
+
+## How it is put together
+
+- **The plane** is a Compose project named `hud`, written to
+  `~/.hud/compose.yaml`, with one service per tool. A tool starts when it is
+  provisioned from the HUD or asked for by a project, and then keeps running.
+- **Passwords** for MongoDB and PostgreSQL are generated inside each tool's own
+  Docker volume on first start. They are not in `~/.hud` or in the container's
+  environment. The HUD reads one from the running tool at the moment you copy
+  a connection string, and keeps no copy.
+- **The HUD server** listens on 127.0.0.1. Because it can start and delete
+  containers, it answers only under its own name and accepts changes only from
+  its own page, so another website open in your browser cannot drive it.
+- **Settings**: `HUD_PORT` moves the page off 4830. `HUD_MONGO_CACHE_GB=1` in
+  `~/.hud/.env` raises MongoDB's cache from 0.5 GB (recreate the tool after).
+
+Layout: `src/core` (the catalog of tools, the plane, MongoDB, the project
+folder), `src/server` (state, actions, HTTP), `src/commands`, and the page in
+`ui/` (Vue, Tailwind, Headless UI; `layouts`, `components/ui`,
+`components/<feature>`, `composables`).
+
+## Development
+
+```sh
+npm test                    # unit tests, no Docker
+npm run test:integration    # the provider and the HUD server against real Docker, about a minute
+npm run dev                 # the page with hot reload, talking to a running HUD
+```
+
+The integration suites build their own planes (`hudit` and `hudui`, on other
+ports, each with its own home) and remove them afterwards, so they are safe to
+run while the real plane is in use. To try a change by hand without touching
+the real plane:
+
+```sh
+export HUD_HOME=/tmp/hud-lab HUD_PORT=4899
+hud init --plane hudlab --port-offset 900
+hud
+```
+
+## Not built yet
+
+A database per project for PostgreSQL (and namespaces for Temporal) through the
+same Compose service, named snapshots and restore from the page, database names
+that follow the git worktree, more tools in the catalog, and starting the HUD
+at login.

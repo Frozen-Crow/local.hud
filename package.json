@@ -1,0 +1,35 @@
+{
+  "name": "@frozencrow/local.hud",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Provision, monitor and manage shared local dev tools from one page.",
+  "type": "module",
+  "bin": {
+    "hud": "index.js"
+  },
+  "scripts": {
+    "dev": "vite ui",
+    "build": "vite build ui",
+    "prepare": "npm run build",
+    "test": "node --test",
+    "test:integration": "HUD_IT=1 node --test test/integration.test.js test/hud.integration.test.js"
+  },
+  "files": [
+    "index.js",
+    "src",
+    "ui/dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@headlessui/vue": "^1.7.23",
+    "@heroicons/vue": "^2.2.0",
+    "@tailwindcss/vite": "^4.1.8",
+    "@vitejs/plugin-vue": "^5.2.3",
+    "tailwindcss": "^4.1.8",
+    "vite": "^6.2.4",
+    "vue": "^3.5.13"
+  }
+}

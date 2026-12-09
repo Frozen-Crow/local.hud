@@ -1,0 +1,273 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
+import {
+  MONGO_ROOT_PASSWORD_FILE,
+  POSTGRES_ROOT_PASSWORD_FILE,
+  SECRET,
+  findTool,
+} from '../core/catalog.js';
+import * as mongo from '../core/mongo.js';
+import { containerState, ensureInstance, planeCompose, withPlaneLock } from '../core/plane.js';
+import * as project from '../core/project.js';
+import { HudError, tail } from '../utils/errors.js';
+import { run } from '../utils/exec.js';
+import { humanSize } from '../utils/files.js';
+import { withLock } from '../utils/lock.js';
+
+/**
+ * Everything the HUD can do, apart from showing state.
+ *
+ * Each function either answers at once (logs, connection details) or starts a
+ * job and returns it. Jobs report through the state stream.
+ */
+
+/** @typedef {{ home: string, config: import('../core/plane.js').PlaneConfig, jobs: import('./jobs.js').Jobs }} Context */
+
+/** A path as people write it: under the home folder it starts with ~. */
+function shown(path) {
+  const home = homedir();
+  return path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
+function tool(ctx, id) {
+  const found = findTool(ctx.config, id);
+  if (!found) throw new HudError(`there is no tool called "${id}"`);
+  return found;
+}
+
+async function compose(ctx, args, what) {
+  const result = await planeCompose(ctx.home, ctx.config, args);
+  if (result.code !== 0) throw new HudError(`could not ${what}: ${tail(result.stderr)}`);
+}
+
+const TOOL_ACTIONS = {
+  /** Provision a tool, or start one that was stopped. */
+  start: {
+    title: (t) => `Start ${t.name}`,
+    async run(ctx, t, progress) {
+      await ensureInstance(ctx.home, ctx.config, t, {
+        force: true,
+        onStart: ({ pull }) => progress(pull ? `Downloading ${t.image}` : 'Starting'),
+      });
+      return 'Running';
+    },
+  },
+  stop: {
+    title: (t) => `Stop ${t.name}`,
+    async run(ctx, t) {
+      await withPlaneLock(ctx.home, () => compose(ctx, ['stop', t.service], `stop ${t.service}`));
+      return 'Stopped. Its data is kept';
+    },
+  },
+  restart: {
+    title: (t) => `Restart ${t.name}`,
+    async run(ctx, t, progress) {
+      await withPlaneLock(ctx.home, () => compose(ctx, ['restart', t.service], `restart ${t.service}`));
+      progress('Waiting for it to be ready');
+      await ensureInstance(ctx.home, ctx.config, t, { force: true });
+      return 'Running';
+    },
+  },
+  /** Remove the container. The volumes, and so the data, stay. */
+  remove: {
+    title: (t) => `Remove ${t.name}`,
+    async run(ctx, t) {
+      await withPlaneLock(ctx.home, () =>
+        compose(ctx, ['rm', '--stop', '--force', t.service], `remove ${t.service}`),
+      );
+      return 'Removed. Its data is kept for the next start';
+    },
+  },
+  /** Remove the container and delete its volumes. There is no undo. */
+  purge: {
+    title: (t) => `Delete ${t.name} and its data`,
+    async run(ctx, t) {
+      await withPlaneLock(ctx.home, async () => {
+        await compose(ctx, ['rm', '--stop', '--force', t.service], `remove ${t.service}`);
+        for (const volume of t.volumes) {
+          const name = `${ctx.config.plane}_${volume}`;
+          const removed = await run('docker', ['volume', 'rm', name]);
+          if (removed.code !== 0 && !/no such volume/i.test(removed.stderr)) {
+            throw new HudError(`could not delete the volume ${name}: ${tail(removed.stderr)}`);
+          }
+        }
+      });
+      return 'Deleted, with all of its data';
+    },
+  },
+};
+
+export const toolActions = Object.keys(TOOL_ACTIONS);
+
+/** @param {Context} ctx */
+export function runToolAction(ctx, id, action) {
+  const t = tool(ctx, id);
+  const spec = TOOL_ACTIONS[action];
+  if (!spec) throw new HudError(`"${action}" is not something the HUD can do to a tool`);
+  return ctx.jobs.start({ tool: t.id, action, title: spec.title(t) }, (progress) =>
+    spec.run(ctx, t, progress),
+  );
+}
+
+/** The last lines a tool wrote. */
+export async function toolLogs(ctx, id, lines = 300) {
+  const t = tool(ctx, id);
+  const count = Math.min(Math.max(Number.parseInt(lines, 10) || 300, 10), 2000);
+  const result = await run('docker', ['logs', '--tail', String(count), t.container], {
+    timeoutMs: 15_000,
+  });
+  if (result.code !== 0) throw new HudError(`${t.name} has not been started yet, so it has no logs`);
+  // Docker keeps the two streams apart; a tool's log is both, and most tools write to only one.
+  return [result.stdout, result.stderr].filter(Boolean).join('\n');
+}
+
+/**
+ * A tool's connection details with its password filled in.
+ *
+ * The password is read from inside the running instance each time. The HUD
+ * keeps no copy.
+ */
+export async function toolConnect(ctx, id) {
+  const t = tool(ctx, id);
+  const entries = t.connect;
+  if (!entries.some((entry) => entry.secret)) return entries;
+
+  const file = t.kind === 'mongo' ? MONGO_ROOT_PASSWORD_FILE : POSTGRES_ROOT_PASSWORD_FILE;
+  const result = await run('docker', ['exec', t.container, 'cat', file], { timeoutMs: 10_000 });
+  if (result.code !== 0) throw new HudError(`${t.name} has to be running to show its password`);
+  const password = result.stdout.trim();
+  return entries.map((entry) =>
+    entry.secret ? { ...entry, value: entry.value.replace(SECRET, password) } : entry,
+  );
+}
+
+/** Start Docker Desktop. Only macOS has one command for this. */
+export function startDocker(ctx) {
+  if (process.platform !== 'darwin') {
+    throw new HudError('starting Docker from the HUD is only available on macOS');
+  }
+  return ctx.jobs.start({ tool: 'docker', action: 'start', title: 'Start Docker Desktop' }, async (progress) => {
+    const opened = await run('open', ['-a', 'Docker']);
+    if (opened.code !== 0) throw new HudError(`could not open Docker Desktop: ${tail(opened.stderr)}`);
+    progress('Waiting for Docker to answer');
+    for (let attempt = 0; attempt < 90; attempt += 1) {
+      const ready = await run('docker', ['version', '--format', '{{.Server.Version}}'], { timeoutMs: 5_000 });
+      if (ready.code === 0) return `Docker ${ready.stdout.trim()} is running`;
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+    throw new HudError('Docker Desktop did not answer within three minutes');
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Project databases (MongoDB)
+// ---------------------------------------------------------------------------
+
+const RESERVED = new Set(['admin', 'local', 'config']);
+
+function databaseTool(ctx, id) {
+  const t = tool(ctx, id);
+  if (!t.databases) throw new HudError(`${t.name} does not keep a database per project`);
+  return t;
+}
+
+function databaseName(name) {
+  if (!/^[a-z0-9_]{1,63}$/.test(String(name)) || RESERVED.has(name)) {
+    throw new HudError(
+      `"${name}" cannot be a database name. Use lowercase letters, digits and underscores (at most 63)`,
+    );
+  }
+  return name;
+}
+
+async function requireRunning(t) {
+  if ((await containerState(t)) !== 'healthy') throw new HudError(`${t.name} is not running`);
+}
+
+/** The folder a database was created for, as its login records it. */
+async function folderOf(t, name) {
+  const found = (await mongo.listDatabases(t)).find((db) => db.name === name);
+  if (!found) throw new HudError(`there is no database "${name}" on ${t.name}`);
+  return found.folder;
+}
+
+/**
+ * Create a database and its login from the HUD.
+ *
+ * A database belongs to a folder, like the ones projects get through Docker
+ * Compose. Without a folder it gets one inside hud's own home.
+ */
+export function createDatabase(ctx, id, { name, folder } = {}) {
+  const t = databaseTool(ctx, id);
+  const tenant = databaseName(name);
+  let path = folder ? String(folder).trim().replace(/^~(?=$|\/)/, homedir()) : join(ctx.home, 'databases', tenant);
+  if (!isAbsolute(path)) throw new HudError('give the folder as a full path, for example ~/Projects/site-a/.hud');
+  path = resolve(path);
+
+  return ctx.jobs.start({ tool: t.id, action: 'create-database', title: `Create database ${tenant}` }, async () => {
+    await requireRunning(t);
+    const dir = project.openFolder(path);
+    return withLock(project.lockFile(dir), async () => {
+      const password = project.readTenant(dir, 'mongo')?.password ?? project.newPassword();
+      project.writeTenant(dir, 'mongo', { database: tenant, username: tenant, password, instance: t.service });
+      const login = await mongo.provision(t, { tenant, password, key: project.keyOf(password), dir });
+      if (login.status === 'conflict') {
+        throw new HudError(
+          `database ${tenant} already exists on ${t.name}${login.owner ? ` and belongs to ${shown(login.owner)}` : ''}`,
+        );
+      }
+      const uri = mongo.connectionString(t, tenant, password);
+      project.updateEnvFile(dir, { MONGODB_URI: uri, MONGODB_URL: uri });
+      return `Created. Its connection string is in ${shown(join(dir, 'env'))}`;
+    });
+  });
+}
+
+/** Save a database into its folder now, by the same rules as `docker compose down`. */
+export function saveDatabase(ctx, id, name) {
+  const t = databaseTool(ctx, id);
+  const tenant = databaseName(name);
+  return ctx.jobs.start({ tool: t.id, action: 'save-database', title: `Save database ${tenant}` }, async () => {
+    await requireRunning(t);
+    const folder = await folderOf(t, tenant);
+    if (!folder) throw new HudError(`database ${tenant} was not created by hud, so it has no folder to save into`);
+    if (!existsSync(folder)) throw new HudError(`the folder this database belongs to is gone: ${shown(folder)}`);
+    return withLock(project.lockFile(folder), async () => {
+      const state = await mongo.inspect(t, tenant);
+      if (state.collections === 0) throw new HudError(`database ${tenant} is empty; there is nothing to save`);
+      const archive = project.archivePath(folder, 'mongo');
+      const bytes = await mongo.save(t, tenant, archive);
+      return `Saved ${humanSize(bytes)} to ${shown(archive)}`;
+    });
+  });
+}
+
+/** Drop a database and its login. The saved copy in the project folder is not touched. */
+export function removeDatabase(ctx, id, name) {
+  const t = databaseTool(ctx, id);
+  const tenant = databaseName(name);
+  return ctx.jobs.start({ tool: t.id, action: 'remove-database', title: `Delete database ${tenant}` }, async () => {
+    await requireRunning(t);
+    await folderOf(t, tenant); // refuses a name that is not there
+    await mongo.removeDatabase(t, tenant);
+    return 'Deleted from the server. A saved copy in the project folder, if any, is untouched';
+  });
+}
+
+/** The connection string of a database, if its folder is on this machine. */
+export async function databaseUri(ctx, id, name) {
+  const t = databaseTool(ctx, id);
+  const tenant = databaseName(name);
+  await requireRunning(t);
+  const folder = await folderOf(t, tenant);
+  const login = folder ? project.readTenant(folder, 'mongo') : null;
+  if (!login) {
+    throw new HudError(
+      folder
+        ? `the login for ${tenant} is kept in ${shown(folder)}, which is not readable here`
+        : `database ${tenant} was not created by hud, so hud has no login for it`,
+    );
+  }
+  return mongo.connectionString(t, tenant, login.password);
+}
