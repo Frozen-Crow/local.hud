@@ -16,6 +16,7 @@ Needs Node 20 or newer. Docker is only needed to run tools and the Docker
 checks.
 
 ```sh
+git clone https://github.com/Frozen-Crow/local.hud.git && cd local.hud
 npm install     # also builds the page
 npm test        # a second or two, no Docker
 node index.js   # runs the HUD from this folder

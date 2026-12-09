@@ -8,13 +8,24 @@ stop them, see what they use, read their logs and manage the databases on them.
 
 ## Install
 
-Needs Node 20 or newer and Docker with a recent Docker Compose.
+Needs Node 20 or newer, and Docker with a recent Docker Compose: one that
+supports provider services, which is how projects get their databases.
 
 ```sh
-npm install   # also builds the page
-npm link      # puts `hud` on your PATH
-hud           # starts the HUD and opens http://hud.localhost:4830
+npm install -g local.hud
+hud                        # starts the HUD and opens http://hud.localhost:4830
 ```
+
+To update, run `npm install -g local.hud@latest`, then `hud stop && hud`. The
+tools keep running through an update, and their data stays where it was.
+`hud sync` fetches tools added to the catalog since your version was
+released, without updating local.hud itself.
+
+To uninstall, run `hud stop`, then `npm uninstall -g local.hud`. That leaves
+the tools and their data in Docker, and `~/.hud`. Remove those from the HUD
+first (**Delete with all data…** on each card) if you want them gone too.
+
+To work on local.hud itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 `hud` starts a small server in the background and opens the page. The server
 talks to Docker and does nothing while no page is open. Starting it also sets
