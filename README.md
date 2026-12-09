@@ -29,7 +29,7 @@ tools. A 0.2 copy cannot read those tool files, so `hud sync` skips them and
 says so. Nothing else changes for what you run: the tools you have keep their
 data, and MongoDB project databases and their `.hud/` folders work as before.
 
-**Keycloak keeps its realms in PostgreSQL 18** from the release after 0.3.0.
+**Keycloak keeps its realms in PostgreSQL 18** from 0.3.1.
 Realms made with an earlier version stay in its old built-in database, which
 it no longer reads. Export them first (each realm's **Realm settings**, then
 **Action**, **Partial export**) and import them after updating.
