@@ -167,7 +167,7 @@ test('a problem in a tool file is reported with the file name and what to do', (
     [(d) => delete d.category, /"category" is required: one of databases, caches/],
     [(d) => (d.category = 'gadgets'), /"category" has "gadgets", which is not in catalog\/taxonomy\.yaml\. Use one of: databases/],
     [(d) => (d.group = 'Services'), /unknown field "group"/],
-    [(d) => (d.model = 'graph'), /"model" has "graph", which is not in catalog\/taxonomy\.yaml/],
+    [(d) => (d.model = 'ledger'), /"model" has "ledger", which is not in catalog\/taxonomy\.yaml/],
     [(d) => delete d.speaks, /"speaks" is required: a list with at least one of sql, postgres/],
     [(d) => (d.speaks = 'http'), /"speaks" is required: a list/],
     [(d) => (d.speaks = ['http', 'telepathy']), /"speaks" has "telepathy"/],
@@ -177,11 +177,12 @@ test('a problem in a tool file is reported with the file name and what to do', (
 
     [(d) => (d.versions = '3'), /"versions" must be a list/],
     [(d) => (d.versions = []), /"versions" must be a list/],
-    [(d) => (d.versions = ['latest']), /major versions such as "16", or exact ones such as "8\.19\.26"/],
+    [(d) => (d.versions = ['latest']), /major versions such as "16" or "2026", or exact ones such as "8\.19\.26"/],
     [(d) => (d.versions = ['v3']), /major versions such as "16"/],
     [(d) => (d.versions = ['3', 3]), /lists a major version twice/],
     [(d) => (d.versions = ['3.1', '3.2']), /lists a major version twice/],
     [(d) => (d.versions = [26.1]), /put exact versions in quotes/],
+    [(d) => { d.versions = ['9999']; d.ports = { main: 60000, ui: 21000 }; }, /69999 for version 9999, past 65535/],
     [(d) => (d.image = 'demo'), /"image" is required and must carry a tag/],
     [(d) => (d.image = 'demo:3'), /"image" must contain \{\{version\}\} or \{\{tag\}\}/],
 
@@ -260,6 +261,9 @@ test('a problem in a tool file is reported with the file name and what to do', (
   // Not problems: a password that lives in a file, a version given as a number, a file with no service section.
   assert.doesNotThrow(() => checkDefinition('demo', change((d) => (d.service.environment.DEMO_TOKEN_FILE = '/run/token'))));
   assert.deepEqual(checkDefinition('demo', change((d) => (d.versions = [3, 2]))).versions, ['3', '2']);
+  // A calendar version is a major version, as long as base + version is a port.
+  const calendar = checkDefinition('demo', change((d) => { d.versions = ['2026.10', '5']; d.ports = { main: 40000, ui: 41000 }; }));
+  assert.deepEqual(calendar.versions, ['2026', '5']);
   assert.doesNotThrow(() => checkDefinition('demo', change((d) => delete d.service)));
 });
 
@@ -298,6 +302,56 @@ test('a folder of tool files is checked as a whole', () => {
     { 'a.yaml': yamlOf(full()), 'b.yaml': yamlOf({ ...minimal(), name: 'Other', ports: { main: 20003 } }) },
     (dir) => assert.throws(() => loadCatalog(dir), /port 20003 is used by both a-3 and b \(main\)\. Pick another base port/),
   );
+});
+
+test('a tool can keep its data on another: needs names a tool with project databases, in a version it has', () => {
+  const db = () => yamlOf({ ...full(), name: 'Store', ports: { main: 30000, ui: 31000 }, projects: projectsSection() });
+  const app = (needs) => yamlOf({ ...minimal(), name: 'App', ports: { main: 32000 }, needs });
+  const need = (extra = {}) => [{ engine: 'store', version: '3', env: { DATABASE_URL: '{{url}}', DB_USER: '{{tenant}}' }, ...extra }];
+
+  // What one file may say.
+  const refusals = [
+    [[], /"needs" is a list of one to three/],
+    [[{ engine: 'store', env: { X: '{{url}}' }, as: 'x' }], /"needs\[0\]" has an unknown field "as"/],
+    [[{ engine: 'Store!', env: { X: '{{url}}' } }], /"needs\[0\]"\.engine is the tool file/],
+    [[{ engine: 'store', version: 'latest', env: { X: '{{url}}' } }], /"needs\[0\]"\.version is a version of store/],
+    [[{ engine: 'store', env: {} }], /"needs\[0\]"\.env lists the variables/],
+    [[{ engine: 'store', env: { 'BAD-NAME': '{{url}}' } }], /not a usable variable name/],
+    [[{ engine: 'store', env: { X: '{{password}}' } }], /unknown placeholder \{\{password\}\} in "needs\[0\]"\.env\.X\. Available here: url, host, port, tenant, tenant_password/],
+  ];
+  for (const [needs, message] of refusals) {
+    assert.throws(() => checkDefinition('app', { ...minimal(), needs }), message, String(message));
+  }
+  assert.throws(() => checkDefinition('app', { ...minimal(), needs: [{ engine: 'app', env: { X: '{{url}}' } }] }), /names the tool itself/);
+
+  // What the whole catalog must agree on.
+  withCatalog({ 'app.yaml': app(need()) }, (dir) => assert.throws(() => loadCatalog(dir), /"needs" names store, which is not in the catalog/));
+  withCatalog({ 'store.yaml': yamlOf({ ...full(), name: 'Store', ports: { main: 30000, ui: 31000 } }), 'app.yaml': app(need()) }, (dir) =>
+    assert.throws(() => loadCatalog(dir), /store, which keeps no database per project/),
+  );
+  withCatalog({ 'store.yaml': db(), 'app.yaml': app(need({ version: '9' })) }, (dir) =>
+    assert.throws(() => loadCatalog(dir), /asks for store version "9"\. It has 3, 2/),
+  );
+  withCatalog(
+    {
+      'store.yaml': db(),
+      'app.yaml': app(need()),
+      'top.yaml': yamlOf({ ...minimal(), name: 'Top', ports: { main: 33000 }, needs: [{ engine: 'app', env: { X: '{{url}}' } }] }),
+    },
+    (dir) => assert.throws(() => loadCatalog(dir), /names app, which keeps no database per project/),
+  );
+
+  // An instance knows its database, and its service reads the variables from a file of its own.
+  withCatalog({ 'store.yaml': db(), 'app.yaml': app(need({ version: '3.1' })) }, (dir) => {
+    const tool = catalog(real, dir).find((t) => t.kind === 'app');
+    assert.deepEqual(tool.needs, [{ kind: 'store', version: '3', id: 'store-3', tenant: 'hud_app', env: { DATABASE_URL: '{{url}}', DB_USER: '{{tenant}}' } }]);
+    assert.equal(tool.envFile, 'tools/app/env');
+    assert.deepEqual(tool.compose.env_file, [{ path: './tools/app/env', required: false }]);
+    assert.equal(catalog(real, dir).find((t) => t.id === 'store-3').compose.env_file, undefined);
+  });
+  // The one in the catalog.
+  const unleash = catalog(real).find((t) => t.kind === 'unleash');
+  assert.equal(unleash.needs[0].id, 'postgres-18');
 });
 
 test('tools are listed in the order of the taxonomy\'s categories, and by name inside one', () => {

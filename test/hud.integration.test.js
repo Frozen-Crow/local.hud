@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -295,6 +295,31 @@ describe('the HUD server against a real plane', { skip: !enabled && 'set HUD_IT=
     assert.equal((await stopping).status, 200);
     await reader.cancel();
   });
+  it('starts a tool that keeps its data on another after that one, with a database of its own there, and drops it on delete', async () => {
+    const before = await tool('unleash-8');
+    assert.deepEqual(before.needs, [{ id: 'postgres-18', database: 'hud_unleash_8' }]);
+    assert.deepEqual((await tool('postgres-18')).usedBy, ['unleash-8']);
+
+    const started = await act('POST', '/api/tools/unleash-8/start');
+    assert.equal(started.status, 'done', started.message);
+    assert.equal((await tool('postgres-18')).state, 'running', 'PostgreSQL 18 was started first');
+    const folder = join(home, 'tools', 'unleash-8');
+    assert.match(readFileSync(join(folder, 'env'), 'utf8'), new RegExp(`^DATABASE_URL=postgres://hud_unleash_8:[0-9a-f]+@postgres-18\\.${PLANE}\\.localhost:${54318 + OFFSET}/hud_unleash_8$`, 'm'));
+    // Its database is listed on PostgreSQL, owned by the tool's folder, and has Unleash's tables in it.
+    const listed = (await state()).databases['postgres-18'].find((db) => db.name === 'hud_unleash_8');
+    assert.equal(listed.folder, folder);
+    const health = await fetch(`http://127.0.0.1:${14208 + OFFSET}/health`);
+    assert.equal(health.status, 200, 'Unleash answers, so it reached its database');
+    // Starting again finds everything in place.
+    assert.equal((await act('POST', '/api/tools/unleash-8/start')).status, 'done');
+
+    const deleted = await act('POST', '/api/tools/unleash-8/purge');
+    assert.equal(deleted.status, 'done', deleted.message);
+    assert.equal((await state()).databases['postgres-18']?.some((db) => db.name === 'hud_unleash_8') ?? false, false, 'its database went with it');
+    assert.equal(existsSync(folder), false);
+    assert.equal((await tool('postgres-18')).state, 'running', 'PostgreSQL itself is left alone');
+  });
+
   it('serves agents over MCP, acting through this HUD', async () => {
     // `hud mcp` finds the HUD of its home the way `hud` does.
     writeRuntime(home, server.port);

@@ -1,0 +1,213 @@
+# Apache CouchDB: one shared node, with Fauxton, its page, on the same port.
+name: CouchDB
+summary: A document database that syncs with apps offline. A database and login per project.
+
+category: databases
+model: document
+speaks: [couchdb, http]
+for: [documents, offline-sync]
+
+versions: ["3"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: couchdb:{{version}}
+
+# base + version: 15903
+ports:
+  http: 15900
+
+volumes:
+  data: /opt/couchdb/data
+  config: /hud
+
+# The admin is "hud". Its password is generated on first start (see command).
+password_file: /hud/root-password
+
+service:
+  entrypoint: ["bash", "-c"]
+  # The port, the admin and a single-node setup are CouchDB's own
+  # configuration, so they are written there before the image's entrypoint
+  # takes over. The node's id and the secret its sessions are signed with are
+  # kept in the config volume, so they survive the container being replaced.
+  command:
+    - |
+      for f in root-password uuid secret; do
+        [ -f /hud/$$f ] || { head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' > /hud/$$f; chmod 400 /hud/$$f; }
+      done
+      C=/opt/couchdb/etc/local.d/hud.ini
+      printf '[couchdb]\nsingle_node = true\nuuid = %s\n\n[chttpd]\nport = {{port}}\nbind_address = 0.0.0.0\n\n[chttpd_auth]\nsecret = %s\n\n[admins]\nhud = %s\n' \
+        "$$(cat /hud/uuid)" "$$(cat /hud/secret)" "$$(cat /hud/root-password)" > $$C
+      chmod 600 $$C
+      exec /docker-entrypoint.sh /opt/couchdb/bin/couchdb
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/_up"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Fauxton, its page
+    value: "http://{{host}}:{{port}}/_utils/"
+    link: true
+  - label: HTTP, for apps
+    value: "http://{{host}}:{{port}}"
+  - label: Password for hud
+    value: "{{password}}"
+    secret: true
+  - label: URL
+    value: "http://hud:{{password}}@{{host}}:{{port}}"
+    secret: true
+
+# A project declares CouchDB as a Compose service and gets its own database.
+usage:
+  intro: >-
+    Declare it as a service. Docker Compose then gives the project its own
+    database and login on every up, and saves it into the project folder on down.
+  compose: |
+    services:
+      api:
+        depends_on: [couchdb]           # receives COUCHDB_URL
+        env_file:
+          - path: .hud/env
+            required: false
+        networks: [default, {{plane}}]
+
+      couchdb:
+        provider:
+          type: hud
+          options:
+            engine: couchdb
+            version: "{{version}}"
+        volumes:
+          - ./.hud:/hud                 # the project's data folder
+
+    networks:
+      {{plane}}:
+        external: true
+
+# ---- A database per project ---------------------------------------------------
+# What hud runs inside the container to give each project its own database and
+# login (see "Project databases" in catalog/README.md). Everything goes through
+# CouchDB's HTTP API with curl.
+projects:
+  objects: documents
+  # One document per line, gzipped.
+  archive: current.jsonl.gz
+  env: [URL]
+  url: "http://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}"
+  shell: bash
+  prelude: |
+    set -o pipefail
+    # A CouchDB database name starts with a letter. Names and keys are checked
+    # here, so they are safe to put in a URL or in JSON.
+    [[ -z "$HUD_TENANT" || "$HUD_TENANT" =~ ^[a-z][a-z0-9_]{0,62}$ ]] || { echo "error: a CouchDB database name must start with a letter" >&2; exit 1; }
+    [[ "$HUD_TENANT_PASSWORD$HUD_KEY" =~ ^[0-9a-f]*$ ]] || { echo "error: bad password or key" >&2; exit 1; }
+    T=$HUD_TENANT
+    B="http://127.0.0.1:$HUD_PORT"
+    U="$B/_users/org.couchdb.user:$T"
+    # curl as the admin. The password reaches curl through a pipe, never its command line.
+    c() { curl -sS -K <(printf 'user = "hud:%s"\n' "$(cat "$HUD_PASSWORD_FILE")") "$@"; }
+    send() { c -f -X "$1" -H 'Content-Type: application/json' --data-binary @- "$2"; }
+    # A value as a JSON string, without its quotes.
+    esc() { printf %s "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+    # A string field of a JSON object, as the JSON writes it (quotes included).
+    field() { sed -nE "s/.*\"$1\":(\"([^\"\\\\]|\\\\.)*\").*/\\1/p"; }
+    # hud keeps who owns a database in its security object:
+    # {"members": ..., "admins": ..., "hud": {"key": ..., "dir": ...}}.
+    # The project's login is the database's member and its admin, so it can
+    # write design documents (views, Mango indexes). It reaches no other database.
+    security() { c "$B/$T/_security"; }
+    own() {
+      printf '{"members":{"names":["%s"],"roles":[]},"admins":{"names":["%s"],"roles":[]},"hud":{"key":"%s","dir":"%s"}}' \
+        "$T" "$T" "$HUD_KEY" "$(esc "$HUD_DIR")" | send PUT "$B/$T/_security" >/dev/null
+    }
+    user_rev() { c "$U" | sed -nE 's/.*"_rev":"([^"]*)".*/\1/p'; }
+    has_user() { [ -n "$(user_rev)" ]; }
+    has_db() { [ "$(c -o /dev/null -w '%{http_code}' "$B/$T")" = 200 ]; }
+    is_empty() { if [ "$(c "$B/$T" | sed -nE 's/.*"doc_count":([0-9]+).*/\1/p')" = 0 ]; then echo true; else echo false; fi; }
+    # The login and the database, made or taken over, owned by this project.
+    take() {
+      rev=$(user_rev)
+      printf '{"name":"%s","type":"user","roles":[],"password":"%s"%s}' "$T" "$HUD_TENANT_PASSWORD" "${rev:+,\"_rev\":\"$rev\"}" \
+        | send PUT "$U" >/dev/null
+      has_db || c -f -X PUT "$B/$T" >/dev/null
+      own
+    }
+  scripts:
+    provision: |
+      owner=""
+      if ! has_user && ! has_db; then
+        take
+        status=created
+      else
+        sec=$(security)
+        key=$(field key <<<"$sec")
+        owner=$(field dir <<<"$sec")
+        if [ "$key" = "\"$HUD_KEY\"" ] && [ "$owner" = "\"$(esc "$HUD_DIR")\"" ]; then
+          status=ok
+        elif [ "$key" = "\"$HUD_KEY\"" ]; then
+          own
+          status=moved
+        elif [ "$owner" = "\"$(esc "$HUD_DIR")\"" ]; then
+          take
+          status=reset
+        elif [ "$HUD_ADOPT" = 1 ]; then
+          take
+          status=adopted
+        else
+          status=conflict
+        fi
+      fi
+      empty=null
+      [ "$status" = conflict ] || empty=$(is_empty)
+      echo "HUD_RESULT {\"status\":\"$status\",\"owner\":${owner:-null},\"empty\":$empty}"
+    inspect: |
+      exists=false
+      empty=true
+      if has_user && has_db; then
+        exists=true
+        empty=$(is_empty)
+      fi
+      sec=$(security)
+      key=$(field key <<<"$sec")
+      owner=$(field dir <<<"$sec")
+      echo "HUD_RESULT {\"exists\":$exists,\"owner\":${owner:-null},\"key\":${key:-null},\"empty\":$empty}"
+    # Every database but CouchDB's own, whose names start with "_".
+    list: |
+      first=1
+      printf 'HUD_RESULT ['
+      for name in $(c -f "$B/_all_dbs" | tr -d '[]"' | tr , ' '); do
+        case "$name" in _*) continue ;; esac
+        info=$(c -f "$B/$name")
+        docs=$(sed -nE 's/.*"doc_count":([0-9]+).*/\1/p' <<<"$info")
+        bytes=$(sed -nE 's/.*"file":([0-9]+).*/\1/p' <<<"$info")
+        folder=$(c "$B/$name/_security" | field dir)
+        [ "$first" = 1 ] || printf ,
+        first=0
+        printf '{"name":"%s","objects":%s,"bytes":%s,"folder":%s}' "$name" "${docs:-0}" "${bytes:-0}" "${folder:-null}"
+      done
+      echo ']'
+    remove: |
+      c -X DELETE "$B/$T" >/dev/null
+      rev=$(user_rev)
+      [ -z "$rev" ] || c -f -X DELETE "$U?rev=$rev" >/dev/null
+      echo 'HUD_RESULT {}'
+    # Drop the data and keep the login, and who owns it.
+    empty: |
+      sec=$(security)
+      c -f -X DELETE "$B/$T" >/dev/null
+      c -f -X PUT "$B/$T" >/dev/null
+      printf %s "$sec" | send PUT "$B/$T/_security" >/dev/null
+      echo 'HUD_RESULT {}'
+    # CouchDB writes one row per line, ending in CRLF. Each row's document, with
+    # its revision and attachments, becomes one line of the dump. A carriage
+    # return inside a value is escaped in JSON, so removing them is safe.
+    dump: |
+      c -f "$B/$T/_all_docs?include_docs=true&attachments=true" | tr -d '\r' \
+        | sed -nE 's/^\{"id":"([^"\\]|\\.)*","key":"([^"\\]|\\.)*","value":\{"rev":"[^"]*"\},"doc":(.*)\},?$/\3/p' \
+        | gzip
+    # The documents go back with the revisions they had (new_edits=false).
+    restore: |
+      answer=$(gunzip | awk 'BEGIN { printf "{\"new_edits\":false,\"docs\":[" } NR > 1 { printf "," } { printf "%s", $0 } END { print "]}" }' \
+        | send POST "$B/$T/_bulk_docs") || exit 1
+      case "$answer" in *'"error"'*) echo "error: $answer" >&2; exit 1 ;; esac

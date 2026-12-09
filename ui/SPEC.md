@@ -205,7 +205,9 @@ What each one does:
 - **Delete with all data…** removes the container and deletes its volumes. It
   cannot be undone, so you type the version's id (`mongo-7`) to confirm. It can
   be used on a version that is not provisioned, because **Remove** leaves data
-  behind.
+  behind. For a tool that keeps its data on another (`needs`), it drops that
+  database too, and the question says so. On a tool others keep their data on,
+  the question names them.
 
 A button always acts on the version the card or panel shows, never on the
 others.
@@ -260,6 +262,9 @@ by the ✕, by Escape, or by clicking outside it. Its address is
 **Top:** the tool's name, the version selector, the badge, the image, the
 uptime, and the panel's buttons from the table above. Under it is a link to
 the tool's file on GitHub, which is where everything on the panel comes from.
+A tool with `needs` adds a line naming the tool and database it keeps its data
+in, and that starting it starts that first. The tool it is on says which tools
+keep their data there.
 
 **Tabs:**
 
@@ -293,6 +298,7 @@ the tool's file on GitHub, which is where everything on the panel comes from.
 | `connect` | The addresses on the card and in **Connect**. `link` makes one a link. `secret` keeps one off the card. |
 | `usage` | **Use it from a project** in **Connect**. |
 | `projects` | The **Databases** button and tab. |
+| `needs` | The line under the panel's top on both tools, and what **Provision** and **Delete with all data…** do. |
 | `volumes` | Whether there is a **Delete with all data…**, and whether Remove says "keep data". |
 | `ports`, `service`, `password_file` | Nothing by themselves. They decide what the addresses are and whether a password can be copied. |
 

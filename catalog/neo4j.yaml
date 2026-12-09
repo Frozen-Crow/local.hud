@@ -1,0 +1,75 @@
+# Neo4j: one shared graph database per release line, with its Browser page.
+# The Community edition keeps one database, so projects that use it share it.
+name: Neo4j
+summary: A graph database you query with Cypher. Projects share its one database.
+
+category: databases
+model: graph
+speaks: [bolt, cypher, http]
+for: [connected-data]
+
+# Calendar releases ("2026") and the long-term 5.26 line.
+versions: ["2026", "5"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: neo4j:{{version}}-community
+
+# base + version: 42026 and 45026, 40005 and 43005
+ports:
+  http: 40000
+  bolt: 43000
+
+volumes:
+  data: /data
+  config: /hud
+
+# The login is "neo4j". Its password is generated on first start (see command)
+# and set as the initial password the first time the database is created.
+password_file: /hud/password
+
+service:
+  # The image's own entrypoint expects an init process in front of it.
+  init: true
+  # Its logs are also in `docker logs`; the files need not be kept.
+  tmpfs:
+    - /logs
+  environment:
+    NEO4J_server_http_listen__address: "0.0.0.0:{{port}}"
+    NEO4J_server_http_advertised__address: "{{host}}:{{port}}"
+    NEO4J_server_bolt_listen__address: "0.0.0.0:{{ports.bolt}}"
+    # The Browser connects to the address the server advertises.
+    NEO4J_server_bolt_advertised__address: "{{host}}:{{ports.bolt}}"
+    # Enough for development, and modest next to the other tools.
+    NEO4J_server_memory_heap_initial__size: 256m
+    NEO4J_server_memory_heap_max__size: 512m
+    NEO4J_server_memory_pagecache_size: 256m
+  entrypoint: ["bash", "-c"]
+  command:
+    - |
+      [ -f /hud/password ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /hud/password; chmod 400 /hud/password; }
+      NEO4J_AUTH="neo4j/$$(cat /hud/password)" exec /startup/docker-entrypoint.sh neo4j
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}"]
+    start_period: 60s
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Neo4j Browser
+    value: "http://{{host}}:{{port}}/browser/"
+    link: true
+  - label: Bolt, for apps
+    value: "neo4j://{{host}}:{{ports.bolt}}"
+  - label: Password for neo4j
+    value: "{{password}}"
+    secret: true
+
+usage:
+  intro: >-
+    Copy the password above into the project environment. The Community
+    edition has one database, so give each project's nodes a label of its own.
+  environment:
+    NEO4J_URI: "neo4j://{{host}}:{{ports.bolt}}"
+    NEO4J_USERNAME: neo4j
+    NEO4J_PASSWORD: "${NEO4J_PASSWORD}"

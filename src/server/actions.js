@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { SECRET, findTool, reloadCatalog } from '../core/catalog.js';
 import * as projects from '../core/projects.js';
+import { forgetDatabases } from '../core/needs.js';
 import { containerState, ensureInstance, planeCompose, withPlaneLock } from '../core/plane.js';
 import * as project from '../core/project.js';
 import { describeSync, syncCatalog as downloadCatalog } from '../core/sync.js';
@@ -45,6 +46,7 @@ const TOOL_ACTIONS = {
       await ensureInstance(ctx.home, ctx.config, t, {
         force: true,
         onStart: ({ pull }) => progress(pull ? `Downloading ${t.image}` : 'Starting'),
+        onNeed: (other) => progress(`Starting ${other.name} first: ${t.name} keeps its data there`),
       });
       return 'Running';
     },
@@ -93,6 +95,9 @@ const TOOL_ACTIONS = {
           }
         }
       });
+      // Its databases on other tools are its data too.
+      const kept = t.needs.length ? await forgetDatabases(ctx.home, ctx.config, t) : [];
+      if (kept.length) return `Deleted. Its database ${kept.join(' and ')} is kept, because that is not running: delete it there`;
       return 'Deleted, with all of its data';
     },
   },

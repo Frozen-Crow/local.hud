@@ -40,6 +40,15 @@ import { SCRIPTS } from './projects.js';
 /** @typedef {import('./plane.js').PlaneConfig} PlaneConfig */
 
 /**
+ * @typedef {object} Need  a database a tool keeps on another tool
+ * @property {string} kind               the tool it is on, e.g. postgres
+ * @property {string | null} version     its major version, or null for a tool without versions
+ * @property {string} id                 that instance's id, e.g. postgres-18
+ * @property {string} tenant             the database and login name, e.g. hud_unleash_8
+ * @property {Record<string, string>} env  variables for the tool, with {{url}} and the rest still in them
+ */
+
+/**
  * @typedef {object} Tool  one instance of a catalog entry
  * @property {string} id                 also the Compose service name, e.g. mongo-7
  * @property {string} kind               the catalog file it comes from, e.g. mongo
@@ -65,6 +74,8 @@ import { SCRIPTS } from './projects.js';
  * @property {{ intro: string, compose: string } | null} usage  how a project uses it
  * @property {boolean} databases         true when projects get their own database on it
  * @property {Projects | null} projects  how it gives each project a database, when it does
+ * @property {Need[]} needs              databases of its own it keeps on other tools
+ * @property {string | null} envFile     the file of variables hud writes for those, relative to the plane's home
  * @property {string | null} passwordFile  where the instance keeps the password it generated
  * @property {string} replSet            the replica set name a mongo instance uses
  * @property {Record<string, unknown>} compose  its Compose service
@@ -104,10 +115,17 @@ export const FIELDS = [
   'volumes',
   'password_file',
   'projects',
+  'needs',
   'service',
   'connect',
   'usage',
 ];
+
+/** What one entry of `needs:` may say. */
+export const NEED_FIELDS = ['engine', 'version', 'env'];
+
+/** What the variables of a `needs:` entry can be made of. */
+export const NEED_PLACEHOLDERS = ['url', 'host', 'port', 'tenant', 'tenant_password'];
 
 /** The lists in taxonomy.yaml, and the tool-file field that picks from each. */
 export const FACETS = { categories: 'category', models: 'model', speaks: 'speaks', for: 'for' };
@@ -275,8 +293,9 @@ export function checkDefinition(kind, raw, taxonomy = shippedTaxonomy()) {
       fail('put exact versions in quotes: "26.10", or YAML reads it as the number 26.1');
     }
     const written = raw.versions.map(String);
-    if (written.some((entry) => !/^\d{1,3}(\.\d{1,5}){0,3}$/.test(entry))) {
-      fail('"versions" are major versions such as "16", or exact ones such as "8.19.26", newest first');
+    // A calendar version ("2026") is a major version too.
+    if (written.some((entry) => !/^\d{1,4}(\.\d{1,5}){0,3}$/.test(entry))) {
+      fail('"versions" are major versions such as "16" or "2026", or exact ones such as "8.19.26", newest first');
     }
     versions = written.map((entry) => entry.split('.')[0]);
     if (new Set(versions).size !== versions.length) fail('"versions" lists a major version twice');
@@ -292,6 +311,9 @@ export function checkDefinition(kind, raw, taxonomy = shippedTaxonomy()) {
   for (const [name, port] of Object.entries(raw.ports)) {
     if (!/^[a-z][a-z0-9]*$/.test(name)) fail(`port name "${name}" must be lowercase letters and digits`);
     if (!Number.isInteger(port) || port < 1025 || port > 60_000) fail(`port "${name}" must be a whole number from 1025 to 60000`);
+    // Each version is added to the base, and the sum has to be a port.
+    const top = versions ? Math.max(...versions.map(Number)) : 0;
+    if (port + top > 65_535) fail(`port "${name}" is ${port + top} for version ${top}, past 65535. Pick a lower base`);
   }
 
   const volumes = raw.volumes ?? {};
@@ -305,6 +327,7 @@ export function checkDefinition(kind, raw, taxonomy = shippedTaxonomy()) {
     fail('"password_file" must be an absolute path inside the container');
   }
   const projects = raw.projects === undefined ? null : checkProjects(raw.projects, raw, fail);
+  const needs = raw.needs === undefined ? [] : checkNeeds(raw.needs, kind, fail);
 
   const service = raw.service ?? {};
   if (!isObject(service)) fail('"service" must be a mapping of Docker Compose service fields');
@@ -407,6 +430,7 @@ export function checkDefinition(kind, raw, taxonomy = shippedTaxonomy()) {
     volumes: Object.entries(volumes),
     passwordFile: raw.password_file ?? null,
     projects,
+    needs,
     service,
     connect: raw.connect,
     usage,
@@ -452,6 +476,35 @@ function checkProjects(section, raw, fail) {
     prelude: section.prelude ?? null,
     scripts: Object.fromEntries(SCRIPTS.map((name) => [name, section.scripts[name]])),
   };
+}
+
+/**
+ * Check a `needs:` list on its own. That the tools it names exist and keep
+ * databases is checked with the whole catalog (checkWhole).
+ */
+function checkNeeds(list, kind, fail) {
+  if (!Array.isArray(list) || list.length === 0 || list.length > 3) {
+    fail('"needs" is a list of one to three databases the tool keeps on other tools: [{ engine: postgres, version: "18", env: { DATABASE_URL: "{{url}}" } }]');
+  }
+  return list.map((entry, index) => {
+    const where = `"needs[${index}]"`;
+    if (!isObject(entry)) fail(`${where} must be a mapping: engine, version, env`);
+    const extra = Object.keys(entry).find((key) => !NEED_FIELDS.includes(key));
+    if (extra) fail(`${where} has an unknown field "${extra}". Its fields are: ${NEED_FIELDS.join(', ')}`);
+    if (!isText(entry.engine) || !/^[a-z][a-z0-9]*$/.test(entry.engine)) fail(`${where}.engine is the tool file it keeps a database on, such as postgres`);
+    if (entry.engine === kind) fail(`${where} names the tool itself`);
+    if (entry.version !== undefined && !/^\d{1,4}(\.\d{1,5}){0,3}$/.test(String(entry.version))) {
+      fail(`${where}.version is a version of ${entry.engine}, in quotes, such as "18"`);
+    }
+    if (!isObject(entry.env) || Object.keys(entry.env).length === 0) fail(`${where}.env lists the variables the tool gets: { DATABASE_URL: "{{url}}" }`);
+    for (const [name, value] of Object.entries(entry.env)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) fail(`${where}.env has "${name}", which is not a usable variable name`);
+      if (typeof value !== 'string' || value.includes('\n')) fail(`${where}.env.${name} must be one line of text`);
+      const unknown = [...placeholders(value)].find((name) => !NEED_PLACEHOLDERS.includes(name));
+      if (unknown) fail(`unknown placeholder {{${unknown}}} in ${where}.env.${name}. Available here: ${NEED_PLACEHOLDERS.join(', ')}`);
+    }
+    return { engine: entry.engine, version: entry.version === undefined ? null : String(entry.version).split('.')[0], env: { ...entry.env } };
+  });
 }
 
 const loaded = new Map();
@@ -517,6 +570,23 @@ function mergeTaxonomy(base, newer) {
 
 /** What no catalog may contain, whichever files it was put together from. */
 function checkWhole(definitions) {
+  // A database a tool keeps elsewhere is on a tool that keeps databases, in a
+  // version the catalog has. A tool that is needed needs nothing itself, so
+  // starting one tool starts at most one more and there are no loops.
+  const byKind = new Map(definitions.map((definition) => [definition.kind, definition]));
+  for (const definition of definitions) {
+    for (const need of definition.needs ?? []) {
+      const file = `catalog/${definition.kind}.yaml`;
+      const other = byKind.get(need.engine);
+      if (!other) throw new HudError(`${file}: "needs" names ${need.engine}, which is not in the catalog`);
+      if (!other.projects) throw new HudError(`${file}: "needs" names ${need.engine}, which keeps no database per project (it has no "projects" section)`);
+      if ((other.needs ?? []).length) throw new HudError(`${file}: "needs" names ${need.engine}, which needs another tool itself. A needed tool must stand alone`);
+      if (other.versions && !other.versions.includes(need.version ?? '')) {
+        throw new HudError(`${file}: "needs" asks for ${need.engine} version "${need.version ?? ''}". It has ${other.versions.join(', ')}`);
+      }
+      if (!other.versions && need.version !== null) throw new HudError(`${file}: "needs" gives a version of ${need.engine}, which has none`);
+    }
+  }
   const names = new Set();
   for (const definition of definitions) {
     if (names.has(definition.name)) throw new HudError(`two catalog files are named "${definition.name}"`);
@@ -698,12 +768,23 @@ function instances(definition, config) {
           }
         : null,
       passwordFile: definition.passwordFile,
+      needs: definition.needs.map((need) => ({
+        kind: need.engine,
+        version: need.version,
+        id: need.version === null ? need.engine : `${need.engine}-${need.version}`,
+        // Its own name space: a Compose project cannot be called hud_<anything> by accident.
+        tenant: `hud_${id.replace(/-/g, '_')}`,
+        env: need.env,
+      })),
+      // Read by Compose from the plane's home, which is where compose.yaml is.
+      envFile: definition.needs.length ? `tools/${id}/env` : null,
       replSet: container,
       compose: {
         image,
         container_name: container,
         restart: 'unless-stopped',
         ...service,
+        ...(definition.needs.length ? { env_file: [{ path: `./tools/${id}/env`, required: false }] } : {}),
         ports: ports.map(({ port }) => ({ host_ip: '127.0.0.1', published: String(port), target: port })),
         ...(volumes.length ? { volumes: definition.volumes.map(([name, path]) => `${id}-${name}:${path}`) } : {}),
         networks: { [config.plane]: { aliases: [host] } },

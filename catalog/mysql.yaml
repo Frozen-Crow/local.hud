@@ -1,6 +1,6 @@
 # MySQL: one shared server per major version.
 name: MySQL
-summary: One shared server. Create a database per project with the root login.
+summary: One shared server. Each project gets a database and login of its own.
 
 category: databases
 model: relational
@@ -51,12 +51,156 @@ connect:
     value: "mysql://root:{{password}}@{{host}}:{{port}}"
     secret: true
 
+# A project declares MySQL as a Compose service and gets its own database.
 usage:
   intro: >-
-    Copy the root password above into the project environment. WordPress reads
-    the same three values as WORDPRESS_DB_HOST, WORDPRESS_DB_USER and
-    WORDPRESS_DB_PASSWORD.
-  environment:
-    DB_HOST: "{{host}}:{{port}}"
-    DB_USER: root
-    DB_PASSWORD: "${DB_PASSWORD}"
+    Declare it as a service. Docker Compose then gives the project its own
+    database and login on every up, and saves it into the project folder on down.
+  compose: |
+    services:
+      api:
+        depends_on: [mysql]             # receives MYSQL_URL and DATABASE_URL
+        env_file:
+          - path: .hud/env
+            required: false
+        networks: [default, {{plane}}]
+
+      mysql:
+        provider:
+          type: hud
+          options:
+            engine: mysql
+            version: "{{version}}"
+            env: DATABASE_URL
+        volumes:
+          - ./.hud:/hud                 # the project's data folder
+
+    networks:
+      {{plane}}:
+        external: true
+
+# ---- A database per project ---------------------------------------------------
+# What hud runs inside the container to give each project its own database and
+# login (see "Project databases" in catalog/README.md).
+projects:
+  objects: rows
+  archive: current.sql.gz
+  env: [URL]
+  url: "mysql://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}"
+  reserved: [mysql, sys, information_schema, performance_schema, hud]
+  shell: bash
+  prelude: |
+    set -o pipefail
+    # MySQL has no comments on a database, so hud keeps who owns each one in a
+    # table of its own, which only the admin can read.
+    # Names and keys are checked here, so they are safe to put in SQL; the
+    # folder travels as base64 and is decoded by the server.
+    [[ -z "$HUD_TENANT" || "$HUD_TENANT" =~ ^[a-z0-9_]{1,63}$ ]] || { echo "error: bad database name" >&2; exit 1; }
+    [[ "$HUD_TENANT_PASSWORD$HUD_KEY" =~ ^[0-9a-f]*$ ]] || { echo "error: bad password or key" >&2; exit 1; }
+    T=$HUD_TENANT
+    # In a grant, "_" is a wildcard unless it is escaped.
+    G=${T//_/\\_}
+    sql() {
+      mysql --defaults-extra-file=<(printf '[client]\nuser=root\npassword=%s\n' "$(cat "$HUD_PASSWORD_FILE")") \
+        --protocol=TCP -h 127.0.0.1 -P "$HUD_PORT" -N -B -r "$@"
+    }
+    # SQL from stdin, with @t, @k and @d set to the project's name, key and folder.
+    q() {
+      {
+        printf "SET @t='%s', @k='%s', @d=CONVERT(FROM_BASE64('%s') USING utf8mb4);\n" \
+          "$T" "$HUD_KEY" "$(printf %s "$HUD_DIR" | base64 | tr -d '\n')"
+        echo "CREATE DATABASE IF NOT EXISTS hud;"
+        echo "CREATE TABLE IF NOT EXISTS hud.owners (tenant VARCHAR(64) PRIMARY KEY, \`key\` VARCHAR(128) NOT NULL, dir TEXT NOT NULL) CHARSET utf8mb4 COLLATE utf8mb4_bin;"
+        cat
+      } | sql "$@"
+    }
+    has_user() { echo "SELECT COUNT(*) FROM mysql.user WHERE user = @t;" | q; }
+    has_db() { echo "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = @t;" | q; }
+    # true when the project's database has no tables of its own.
+    is_empty() {
+      n=$(echo "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = @t;" | q)
+      if [ "$n" = 0 ]; then echo true; else echo false; fi
+    }
+    # The login and the database, made or taken over, owned by this project.
+    take() {
+      q <<SQL
+    CREATE USER IF NOT EXISTS '$T'@'%' IDENTIFIED BY '$HUD_TENANT_PASSWORD';
+    ALTER USER '$T'@'%' IDENTIFIED BY '$HUD_TENANT_PASSWORD';
+    CREATE DATABASE IF NOT EXISTS \`$T\`;
+    GRANT ALL ON \`$G\`.* TO '$T'@'%';
+    REPLACE INTO hud.owners VALUES (@t, @k, @d);
+    SQL
+    }
+    # The owner's key, whether it is this key, whether it is this folder, and the folder as JSON.
+    owner() { echo "SELECT \`key\`, \`key\` = @k, dir = @d, JSON_QUOTE(dir) FROM hud.owners WHERE tenant = @t;" | q; }
+  scripts:
+    provision: |
+      dir=null
+      if [ "$(has_user)" = 0 ] && [ "$(has_db)" = 0 ]; then
+        take
+        status=created
+      else
+        IFS=$'\t' read -r key same_key same_dir dir <<<"$(owner)"
+        dir=${dir:-null}
+        if [ "$same_key" = 1 ] && [ "$same_dir" = 1 ]; then
+          status=ok
+        elif [ "$same_key" = 1 ]; then
+          echo "UPDATE hud.owners SET dir = @d WHERE tenant = @t;" | q
+          status=moved
+        elif [ "$same_dir" = 1 ]; then
+          take
+          status=reset
+        elif [ "$HUD_ADOPT" = 1 ]; then
+          take
+          status=adopted
+        else
+          status=conflict
+        fi
+      fi
+      empty=null
+      [ "$status" = conflict ] || empty=$(is_empty)
+      echo "HUD_RESULT {\"status\":\"$status\",\"owner\":$dir,\"empty\":$empty}"
+    inspect: |
+      exists=false
+      empty=true
+      if [ "$(has_user)" != 0 ] && [ "$(has_db)" != 0 ]; then
+        exists=true
+        empty=$(is_empty)
+      fi
+      IFS=$'\t' read -r key same_key same_dir dir <<<"$(owner)"
+      k=null
+      [ -z "$key" ] || k="\"$key\""
+      echo "HUD_RESULT {\"exists\":$exists,\"owner\":${dir:-null},\"key\":$k,\"empty\":$empty}"
+    # Row counts are the server's own estimates, which is what a list needs.
+    list: |
+      echo "HUD_RESULT $(q <<'SQL'
+      SET SESSION information_schema_stats_expiry = 0;
+      SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('name', s.schema_name, 'objects', COALESCE(t.r, 0), 'bytes', COALESCE(t.b, 0), 'folder', o.dir)), JSON_ARRAY())
+      FROM information_schema.schemata s
+      LEFT JOIN (SELECT table_schema, SUM(table_rows) r, SUM(data_length + index_length) b FROM information_schema.tables GROUP BY table_schema) t
+        ON t.table_schema = s.schema_name
+      LEFT JOIN hud.owners o ON o.tenant = CONVERT(s.schema_name USING utf8mb4) COLLATE utf8mb4_bin
+      WHERE s.schema_name NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema', 'hud');
+      SQL
+      )"
+    remove: |
+      q <<SQL
+      DROP DATABASE IF EXISTS \`$T\`;
+      DROP USER IF EXISTS '$T'@'%';
+      DELETE FROM hud.owners WHERE tenant = @t;
+      SQL
+      echo 'HUD_RESULT {}'
+    # Drop the data and keep the login, its grant and who owns it.
+    empty: |
+      q <<SQL
+      DROP DATABASE IF EXISTS \`$T\`;
+      CREATE DATABASE \`$T\`;
+      SQL
+      echo 'HUD_RESULT {}'
+    # Without a definer, views and routines load under any project's name.
+    dump: |
+      mysqldump --defaults-extra-file=<(printf '[client]\nuser=root\npassword=%s\n' "$(cat "$HUD_PASSWORD_FILE")") \
+        --protocol=TCP -h 127.0.0.1 -P "$HUD_PORT" --single-transaction --routines --triggers --events \
+        --no-tablespaces --set-gtid-purged=OFF "$T" | sed -E 's/DEFINER=`[^`]*`@`[^`]*`//g' | gzip
+    restore: |
+      gunzip | sql "$T"

@@ -1,0 +1,46 @@
+# InfluxDB 3 Core: a time-series database you write lines to and query with SQL.
+name: InfluxDB
+summary: A time-series database for metrics and events, queried with SQL. Give each project a database.
+
+category: databases
+model: time-series
+speaks: [influx, sql, http]
+for: [metrics, analytics]
+
+versions: ["3"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: influxdb:{{version}}-core
+
+# base + version: 18183
+ports:
+  http: 18180
+
+volumes:
+  data: /var/lib/influxdb3
+
+service:
+  # No token: it listens on 127.0.0.1, like the other tools without a login.
+  command:
+    - influxdb3
+    - serve
+    - --node-id=hud
+    - --object-store=file
+    - --data-dir=/var/lib/influxdb3/data
+    - --http-bind=0.0.0.0:{{port}}
+    - --without-auth
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/health"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: URL
+    value: "http://{{host}}:{{port}}"
+
+usage:
+  intro: It needs no token. A database is created when a project first writes to it, so give each project its own name.
+  environment:
+    INFLUX_HOST: "http://{{host}}:{{port}}"
+    INFLUX_DATABASE: my_project

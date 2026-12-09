@@ -40,7 +40,7 @@ const ALIASES = { mongodb: 'mongo', postgresql: 'postgres' };
 const PARAMETERS = [
   {
     name: 'engine',
-    description: 'Which tool to give this project a database on, e.g. mongo or postgres',
+    description: 'Which tool to give this project a database on, e.g. mongo, postgres or mysql',
     required: true,
     type: 'string',
   },

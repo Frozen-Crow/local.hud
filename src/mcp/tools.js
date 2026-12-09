@@ -257,7 +257,7 @@ export function hudTools(hud) {
     tool(
       'list_databases',
       'List project databases',
-      'The project databases on a tool that keeps one per project (MongoDB, PostgreSQL): names, the project folder each belongs to, size, and when it was last saved into that folder.',
+      'The project databases on a tool that keeps one per project (MongoDB, PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse, CouchDB): names, the project folder each belongs to, size, and when it was last saved into that folder.',
       TOOL_REF,
       ['tool'],
       { readOnlyHint: true },
@@ -277,7 +277,7 @@ export function hudTools(hud) {
     tool(
       'create_database',
       'Create a project database',
-      'Create a database and its own login, for a project folder, on a running tool that keeps one per project (MongoDB, PostgreSQL). The connection string is written to <folder>/env (a .hud folder, as Docker Compose projects use), never returned here.',
+      'Create a database and its own login, for a project folder, on a running tool that keeps one per project (MongoDB, PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse, CouchDB). The connection string is written to <folder>/env (a .hud folder, as Docker Compose projects use), never returned here.',
       {
         ...TOOL_REF,
         name: { type: 'string', pattern: '^[a-z0-9_]{1,63}$', description: 'Database name: lowercase letters, digits, underscores' },

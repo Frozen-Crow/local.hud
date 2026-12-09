@@ -58,7 +58,8 @@ a choice of what the cards are grouped by.
   data** removes both, after you type the tool's name.
 - The detail panel has the connection details (passwords stay hidden until you
   copy them), a compose example for projects, and the tool's logs.
-- For MongoDB and PostgreSQL the panel also lists every project database
+- For the databases that keep one per project (MongoDB, PostgreSQL,
+  TimescaleDB, MySQL, MariaDB, ClickHouse and CouchDB) the panel also lists every project database
   with its size, how many documents or rows it holds and the age of its saved
   copy. You can create one, save it into its folder, copy its connection
   string, or delete it.
@@ -79,13 +80,15 @@ or a version is a pull request with that one file.
 
 | | Tools |
 | --- | --- |
-| Databases | ClickHouse, MariaDB 12 to 10, MongoDB 8 to 6, MySQL 9 and 8, PostgreSQL 19 to 16 |
-| Caches | Memcached, Redis 8 and 7, Valkey 9 and 8 |
-| Search | Elasticsearch 9 and 8, Meilisearch, OpenSearch 3 and 2, Qdrant, Typesense |
-| Messaging | Kafka, NATS, RabbitMQ 4 and 3 |
-| Storage | S3 storage (RustFS) |
-| Platform services | Keycloak, a mail catcher (smtp4dev), Temporal |
-| Developer tools | Adminer |
+| Databases | ClickHouse, CouchDB, InfluxDB 3, MariaDB 12 to 10, MongoDB 8 to 6, MySQL 9 and 8, Neo4j 2026 and 5, PostgreSQL 19 to 16, TimescaleDB 18 to 16 |
+| Caches | Dragonfly, Memcached, Redis 8 and 7, Valkey 9 and 8 |
+| Search | Chroma, Elasticsearch 9 and 8, Meilisearch, OpenSearch 3 and 2, Qdrant, Typesense |
+| Messaging | Kafka, Mosquitto (MQTT), NATS, RabbitMQ 4 and 3, Redpanda |
+| Storage | Azurite (Azure Storage), Cloud Storage emulator (fake-gcs-server), S3 storage (RustFS) |
+| AI | Ollama |
+| Observability | OpenTelemetry (Grafana, Tempo, Prometheus, Loki) |
+| Platform services | Keycloak, a mail catcher (smtp4dev), Moto (AWS services), Temporal, Unleash |
+| Developer tools | Adminer, Kafka UI, pgAdmin, Redis Insight, WireMock |
 
 The page is the list that counts: it shows what the catalog you are running
 has. **Sync catalog** on the page, or `hud sync`, fetches the tools that were
@@ -140,8 +143,9 @@ list of what an agent can do.
 
 ## A database per project
 
-MongoDB and PostgreSQL go one step further: each project gets a database and
-login of its own on the shared server. A project declares the tool as a
+MongoDB, PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse and CouchDB go
+one step further: each project gets a database and login of its own on the shared
+server. A project declares the tool as a
 service, and Docker Compose calls `hud` for it on `up`, `stop` and `down`.
 With MongoDB:
 
@@ -174,9 +178,19 @@ networks:
 | `up` | Starts that MongoDB if it is not running. Creates the project's database login. Loads `.hud/mongo/current.archive.gz` if the database is empty. Writes `.hud/env`. |
 | `stop`, `down` | Saves the database to `.hud/mongo/current.archive.gz`. |
 
-PostgreSQL works the same way with `engine: postgres`: the project gets
-`<SERVICE>_URL` (add `env: DATABASE_URL` under `options` for that name too)
-and its saved copy is `.hud/postgres/current.dump`.
+The others work the same way with their own `engine`. They give the project
+`<SERVICE>_URL` (add `env: DATABASE_URL` under `options` for that name too),
+and keep the saved copy in the tool's own format:
+
+| `engine` | Saved copy |
+| --- | --- |
+| `mongo` | `.hud/mongo/current.archive.gz`, from mongodump |
+| `postgres`, `timescaledb` | `.hud/<engine>/current.dump`, from pg_dump |
+| `mysql`, `mariadb` | `.hud/<engine>/current.sql.gz`, from mysqldump |
+| `clickhouse` | `.hud/clickhouse/current.tar`, ClickHouse's own backup |
+| `couchdb` | `.hud/couchdb/current.jsonl.gz`, one document per line, with its revisions and attachments |
+
+A saved copy loads into a database under another project's name too.
 
 What hud runs inside each tool to do this is in the tool's own file, in a
 `projects:` section, so another database can get the same treatment from a
@@ -253,11 +267,14 @@ folder with `HUD_ADOPT=1 docker compose up`.
   and derives everything else from them: the plane's Compose file, the cards,
   and the versions a project can ask for. A copy synced from GitHub is kept in
   `~/.hud/catalog` and read on top of the one that shipped.
+- **A tool that needs another**, such as Unleash on PostgreSQL, gets a
+  database of its own there before it starts, like a project does. Its login
+  and variables are in `~/.hud/tools/<id>/`.
 - **The plane** is a Compose project named `hud`, written to
   `~/.hud/compose.yaml`, with one service per tool and version. A tool starts
   when it is provisioned from the HUD or asked for by a project, and then
   keeps running.
-- **Passwords** for MongoDB and PostgreSQL are generated inside each tool's own
+- **Passwords** for the databases are generated inside each tool's own
   Docker volume on first start. They are not in `~/.hud` or in the container's
   environment. The HUD reads one from the running tool at the moment you copy
   a connection string, and keeps no copy.
@@ -297,8 +314,8 @@ hud
 
 ## Not built yet
 
-Namespaces for Temporal and databases per project for the other SQL servers
-through the same Compose service, named snapshots and restore from the page, database names
+Namespaces for Temporal, virtual hosts for RabbitMQ and buckets for S3 per
+project through the same Compose service, named snapshots and restore from the page, database names
 that follow the git worktree, two releases of one major version side by side,
 buttons of a tool's own, and starting the HUD at login.
 

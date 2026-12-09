@@ -1,0 +1,67 @@
+# Unleash: feature flags, kept in a PostgreSQL database of its own.
+name: Unleash
+summary: Feature flags with a page to turn them, kept in a PostgreSQL database of its own.
+
+category: platform
+speaks: [http]
+for: [feature-flags]
+
+versions: ["8"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: unleashorg/unleash-server:{{version}}
+
+# base + version: 14208
+ports:
+  http: 14200
+
+# The admin's password, in a folder the image's own user can write.
+volumes:
+  home: /home/node
+
+# The first admin is "admin". Its password is generated on first start.
+password_file: /home/node/hud-password
+
+# Before it starts, hud gives it a database and login of its own on PostgreSQL
+# 18 (see "Tools that need another" in catalog/README.md).
+needs:
+  - engine: postgres
+    version: "18"
+    env:
+      DATABASE_URL: "{{url}}"
+
+service:
+  environment:
+    HTTP_PORT: "{{port}}"
+    DATABASE_SSL: "false"
+    UNLEASH_URL: "http://{{host}}:{{port}}"
+    UNLEASH_DEFAULT_ADMIN_USERNAME: admin
+  entrypoint: ["sh", "-c"]
+  command:
+    - |
+      P=/home/node/hud-password
+      [ -f $$P ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $$P; chmod 400 $$P; }
+      UNLEASH_DEFAULT_ADMIN_PASSWORD="$$(cat $$P)" exec docker-entrypoint.sh node dist/server.js
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}/health"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Unleash
+    value: "http://{{host}}:{{port}}"
+    link: true
+  - label: Password for admin
+    value: "{{password}}"
+    secret: true
+  - label: API, for SDKs
+    value: "http://{{host}}:{{port}}/api"
+
+usage:
+  intro: >-
+    Sign in as admin, create an API token for the project under Admin, API
+    access, and give the project the token and the API address.
+  environment:
+    UNLEASH_URL: "http://{{host}}:{{port}}/api"
+    UNLEASH_API_TOKEN: "${UNLEASH_API_TOKEN}"

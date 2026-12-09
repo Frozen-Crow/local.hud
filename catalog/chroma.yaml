@@ -1,0 +1,37 @@
+# Chroma: an embeddings database for retrieval and search by meaning.
+name: Chroma
+summary: An embeddings database for search by meaning. Give each project a database of its own.
+
+category: search
+model: vector
+speaks: [http]
+for: [vector-search, embeddings]
+
+# ---- What runs --------------------------------------------------------------
+
+image: chromadb/chroma:1.5.9
+
+ports:
+  http: 18400
+
+volumes:
+  data: /data
+
+service:
+  command: ["run", "--path", "/data", "--host", "0.0.0.0", "--port", "{{port}}"]
+  # The image has neither curl nor wget, so the check asks over bash's own TCP.
+  healthcheck:
+    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/{{port}} && printf 'GET /api/v2/heartbeat HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q nanosecond <&3"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: API
+    value: "http://{{host}}:{{port}}"
+
+usage:
+  intro: It needs no login. Chroma's clients take the host and port.
+  environment:
+    CHROMA_URL: "http://{{host}}:{{port}}"
+    CHROMA_HOST: "{{host}}"
+    CHROMA_PORT: "{{port}}"

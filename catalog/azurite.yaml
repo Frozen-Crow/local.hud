@@ -1,0 +1,50 @@
+# Azurite: Microsoft's emulator for Azure Blob, Queue and Table storage.
+name: Azurite
+summary: Azure Blob, Queue and Table storage, offline. Give each project its own containers.
+
+category: storage
+model: object
+speaks: [azure, http]
+for: [files, queues]
+
+# ---- What runs --------------------------------------------------------------
+
+image: mcr.microsoft.com/azure-storage/azurite:3.38.0
+
+ports:
+  blob: 10100
+  queue: 10101
+  table: 10102
+
+volumes:
+  data: /data
+
+# The storage account is "hud". Its key is generated on first start (see
+# command), so no key is in this file.
+password_file: /data/hud-account-key
+
+service:
+  entrypoint: ["sh", "-c"]
+  command:
+    - |
+      K=/data/hud-account-key
+      [ -f $$K ] || { head -c 64 /dev/urandom | base64 | tr -d '\n' > $$K; chmod 400 $$K; }
+      AZURITE_ACCOUNTS="hud:$$(cat $$K)" exec docker-entrypoint.sh azurite --location=/data \
+        --blobHost=0.0.0.0 --blobPort={{port}} --queueHost=0.0.0.0 --queuePort={{ports.queue}} \
+        --tableHost=0.0.0.0 --tablePort={{ports.table}} --skipApiVersionCheck --loose
+  healthcheck:
+    test: ["CMD-SHELL", "nc -z 127.0.0.1 {{port}}"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Blob
+    value: "http://{{host}}:{{port}}/hud"
+  - label: Connection string
+    value: "DefaultEndpointsProtocol=http;AccountName=hud;AccountKey={{password}};BlobEndpoint=http://{{host}}:{{port}}/hud;QueueEndpoint=http://{{host}}:{{ports.queue}}/hud;TableEndpoint=http://{{host}}:{{ports.table}}/hud;"
+    secret: true
+
+usage:
+  intro: Copy the connection string above (it carries the account key) into the project environment.
+  environment:
+    AZURE_STORAGE_CONNECTION_STRING: "${AZURE_STORAGE_CONNECTION_STRING}"

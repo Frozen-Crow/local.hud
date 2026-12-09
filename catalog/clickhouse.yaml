@@ -1,6 +1,6 @@
 # ClickHouse: one shared server per release line, for analytics.
 name: ClickHouse
-summary: One shared server for analytics. Create a database per project with its hud login.
+summary: One shared server for analytics. Each project gets a database and login of its own.
 
 category: databases
 model: columnar
@@ -34,11 +34,12 @@ service:
     CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
   entrypoint: ["bash", "-c"]
   # The ports are part of the server's own configuration, so they are written
-  # there before the image's entrypoint takes over.
+  # there before the image's entrypoint takes over, with the one folder backups
+  # may be written to (a project's saved copy passes through it).
   command:
     - |
       [ -f /hud/password ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /hud/password; chmod 400 /hud/password; }
-      printf '<clickhouse><http_port>{{port}}</http_port><tcp_port>{{ports.native}}</tcp_port></clickhouse>\n' > /etc/clickhouse-server/config.d/hud-ports.xml
+      printf '<clickhouse><http_port>{{port}}</http_port><tcp_port>{{ports.native}}</tcp_port><backups><allowed_path>/var/lib/clickhouse/hud-backups/</allowed_path></backups></clickhouse>\n' > /etc/clickhouse-server/config.d/hud-ports.xml
       exec /entrypoint.sh
   healthcheck:
     test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}/ping"]
@@ -58,9 +59,174 @@ connect:
     value: "{{password}}"
     secret: true
 
+# A project declares ClickHouse as a Compose service and gets its own database.
 usage:
-  intro: Copy the password above into the project environment, and create a database per project.
-  environment:
-    CLICKHOUSE_URL: "http://{{host}}:{{port}}"
-    CLICKHOUSE_USER: hud
-    CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD}"
+  intro: >-
+    Declare it as a service. Docker Compose then gives the project its own
+    database and login on every up, and saves it into the project folder on down.
+  compose: |
+    services:
+      api:
+        depends_on: [clickhouse]        # receives CLICKHOUSE_URL
+        env_file:
+          - path: .hud/env
+            required: false
+        networks: [default, {{plane}}]
+
+      clickhouse:
+        provider:
+          type: hud
+          options:
+            engine: clickhouse
+            version: "{{version}}"
+        volumes:
+          - ./.hud:/hud                 # the project's data folder
+
+    networks:
+      {{plane}}:
+        external: true
+
+# ---- A database per project ---------------------------------------------------
+# What hud runs inside the container to give each project its own database and
+# login (see "Project databases" in catalog/README.md).
+projects:
+  objects: rows
+  # ClickHouse's own backup of the database, with the name it had, in a tar.
+  archive: current.tar
+  env: [URL]
+  # The path names the database, as clickhouse-js, clickhouse-connect and SQLAlchemy read it.
+  url: "http://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}"
+  reserved: [system, default, information_schema]
+  shell: bash
+  prelude: |
+    set -o pipefail
+    # Names and keys are checked here, so they are safe to put in SQL. The
+    # folder reaches queries as a parameter, and the comment that stores it is
+    # escaped below.
+    [[ -z "$HUD_TENANT" || "$HUD_TENANT" =~ ^[a-z0-9_]{1,63}$ ]] || { echo "error: bad database name" >&2; exit 1; }
+    [[ "$HUD_TENANT_PASSWORD$HUD_KEY" =~ ^[0-9a-f]*$ ]] || { echo "error: bad password or key" >&2; exit 1; }
+    T=$HUD_TENANT
+    # Backups pass through the one folder the server may write them to.
+    D=/var/lib/clickhouse/hud-backups
+    # clickhouse-client as hud, reading queries from stdin, with {t}, {k} and
+    # {d} set to the project's name, key and folder.
+    ch() {
+      CLICKHOUSE_PASSWORD="$(cat "$HUD_PASSWORD_FILE")" clickhouse-client -h 127.0.0.1 --port "$HUD_PORT_NATIVE" -u hud -n \
+        --param_t="$T" --param_k="$HUD_KEY" --param_d="$HUD_DIR" "$@"
+    }
+    # hud keeps who owns a database in its comment: "hud key=<key> dir=<folder>".
+    note() { printf "hud key=%s dir=%s" "$HUD_KEY" "$HUD_DIR" | sed "s/\\\\/\\\\\\\\/g; s/'/\\\\'/g"; }
+    has_user() { echo "SELECT count() FROM system.users WHERE name = {t:String}" | ch; }
+    has_db() { echo "SELECT count() FROM system.databases WHERE name = {t:String}" | ch; }
+    # true when the project's database has no tables of its own.
+    is_empty() { echo "SELECT if(count() = 0, 'true', 'false') FROM system.tables WHERE database = {t:String}" | ch; }
+    # The owner's key, whether it is this key, whether it is this folder, and the folder as JSON.
+    owner() {
+      ch <<'SQL'
+    SELECT ok, ok = {k:String}, od = {d:String}, if(od = '', 'null', toJSONString(od))
+    FROM (SELECT extract(comment, '^hud key=([0-9a-f]*) dir=') AS ok,
+                 if(startsWith(comment, 'hud key='), substring(comment, position(comment, ' dir=') + 5), '') AS od
+          FROM system.databases WHERE name = {t:String})
+    FORMAT TSVRaw
+    SQL
+    }
+    # The login and the database, made or taken over, owned by this project.
+    # The login reaches its own database and nothing else.
+    take() {
+      ch <<SQL
+    CREATE DATABASE IF NOT EXISTS \`$T\`;
+    ALTER DATABASE \`$T\` MODIFY COMMENT '$(note)';
+    CREATE USER IF NOT EXISTS \`$T\` IDENTIFIED WITH sha256_password BY '$HUD_TENANT_PASSWORD' DEFAULT DATABASE \`$T\`;
+    ALTER USER \`$T\` IDENTIFIED WITH sha256_password BY '$HUD_TENANT_PASSWORD' DEFAULT DATABASE \`$T\`;
+    GRANT ALL ON \`$T\`.* TO \`$T\`;
+    SQL
+    }
+  scripts:
+    provision: |
+      dir=null
+      if [ "$(has_user)" = 0 ] && [ "$(has_db)" = 0 ]; then
+        take
+        status=created
+      else
+        IFS=$'\t' read -r key same_key same_dir dir <<<"$(owner)"
+        dir=${dir:-null}
+        if [ -n "$key" ] && [ "$same_key" = 1 ] && [ "$same_dir" = 1 ]; then
+          status=ok
+        elif [ -n "$key" ] && [ "$same_key" = 1 ]; then
+          echo "ALTER DATABASE \`$T\` MODIFY COMMENT '$(note)'" | ch
+          status=moved
+        elif [ "$dir" != null ] && [ "$same_dir" = 1 ]; then
+          take
+          status=reset
+        elif [ "$HUD_ADOPT" = 1 ]; then
+          take
+          status=adopted
+        else
+          status=conflict
+        fi
+      fi
+      empty=null
+      [ "$status" = conflict ] || empty=$(is_empty)
+      echo "HUD_RESULT {\"status\":\"$status\",\"owner\":$dir,\"empty\":$empty}"
+    inspect: |
+      exists=false
+      empty=true
+      if [ "$(has_user)" != 0 ] && [ "$(has_db)" != 0 ]; then
+        exists=true
+        empty=$(is_empty)
+      fi
+      IFS=$'\t' read -r key same_key same_dir dir <<<"$(owner)"
+      k=null
+      [ -z "$key" ] || k="\"$key\""
+      echo "HUD_RESULT {\"exists\":$exists,\"owner\":${dir:-null},\"key\":$k,\"empty\":$empty}"
+    list: |
+      echo "HUD_RESULT $(ch <<'SQL'
+      SELECT concat('[', arrayStringConcat(groupArray(concat(
+               '{"name":', toJSONString(name), ',"objects":', toString(rows), ',"bytes":', toString(bytes), ',"folder":', folder, '}')), ','), ']')
+      FROM (
+        SELECT d.name AS name, sum(ifNull(t.total_rows, 0)) AS rows, sum(ifNull(t.total_bytes, 0)) AS bytes,
+               if(startsWith(any(d.comment), 'hud key='), toJSONString(substring(any(d.comment), position(any(d.comment), ' dir=') + 5)), 'null') AS folder
+        FROM system.databases AS d LEFT JOIN system.tables AS t ON t.database = d.name
+        WHERE d.name NOT IN ('system', 'default', 'information_schema', 'INFORMATION_SCHEMA')
+        GROUP BY d.name ORDER BY d.name
+      )
+      FORMAT TSVRaw
+      SQL
+      )"
+    remove: |
+      ch <<SQL
+      DROP DATABASE IF EXISTS \`$T\` SYNC;
+      DROP USER IF EXISTS \`$T\`;
+      SQL
+      echo 'HUD_RESULT {}'
+    # Drop the data and keep the login, its grant and who owns it.
+    empty: |
+      note=$(echo "SELECT comment FROM system.databases WHERE name = {t:String} FORMAT TSVRaw" | ch | sed "s/\\\\/\\\\\\\\/g; s/'/\\\\'/g")
+      ch <<SQL
+      DROP DATABASE IF EXISTS \`$T\` SYNC;
+      CREATE DATABASE \`$T\` COMMENT '$note';
+      SQL
+      echo 'HUD_RESULT {}'
+    # The server writes a backup into its folder; the dump is that backup and
+    # the database's name, as a tar on stdout.
+    dump: |
+      set -e
+      n=hud-dump-$$
+      trap 'rm -rf "$D/$n"' EXIT
+      mkdir -p "$D/$n"
+      chown -R clickhouse:clickhouse "$D"
+      echo "BACKUP DATABASE \`$T\` TO File('$n/backup.zip')" | ch >/dev/null
+      printf %s "$T" > "$D/$n/database"
+      tar -C "$D/$n" -cf - database backup.zip
+    # The backup goes into the project's (empty) database under its new name.
+    # The database keeps its own definition and comment.
+    restore: |
+      set -e
+      n=hud-restore-$$
+      trap 'rm -rf "$D/$n"' EXIT
+      mkdir -p "$D/$n"
+      tar -C "$D/$n" -xf - database backup.zip
+      from=$(cat "$D/$n/database")
+      [[ "$from" =~ ^[a-z0-9_]{1,63}$ ]] || { echo "error: the archive does not name its database" >&2; exit 1; }
+      chown -R clickhouse:clickhouse "$D"
+      echo "RESTORE DATABASE \`$from\` AS \`$T\` FROM File('$n/backup.zip') SETTINGS allow_different_database_def = true" | ch >/dev/null

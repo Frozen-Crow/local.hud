@@ -80,6 +80,21 @@ const busy = computed(() => Boolean(tool.value?.busy));
       ><template v-if="tool.source === 'synced'">, in the copy synced from GitHub</template>. To change it, edit that file.
     </p>
 
+    <!-- Databases it keeps on other tools, and the tools that keep one here (a file's "needs:"). -->
+    <p v-if="tool && (tool.needs.length || tool.usedBy.length)" class="border-b border-line bg-surface px-5 pb-3 text-xs text-muted">
+      <template v-if="tool.needs.length">
+        Keeps its data in
+        <template v-for="(need, index) in tool.needs" :key="need.id"
+          ><template v-if="index">, </template><b class="text-ink">{{ hud.tool(need.id)?.name ?? need.id }}</b> (database
+          <code class="font-mono">{{ need.database }}</code>)</template
+        >. Starting it starts that first.
+      </template>
+      <template v-if="tool.usedBy.length">
+        <b class="text-ink">{{ tool.usedBy.map((id) => hud.tool(id)?.name ?? id).join(', ') }}</b>
+        {{ tool.usedBy.length === 1 ? 'keeps its' : 'keep their' }} data here.
+      </template>
+    </p>
+
     <!-- A tab holds what it loaded and typed for one version, so each version gets its own. -->
     <Tabs v-if="tool" v-model="tab" :tabs="tabs">
       <template #connect>

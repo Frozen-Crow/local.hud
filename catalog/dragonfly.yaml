@@ -1,0 +1,47 @@
+# Dragonfly: a Redis-compatible in-memory store, multi-threaded.
+name: Dragonfly
+summary: A Redis-compatible store that uses every core. 64 numbered databases, one per project.
+
+category: caches
+model: key-value
+speaks: [redis]
+for: [caching, sessions, queues, pub-sub]
+
+versions: ["2.1.0"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: docker.dragonflydb.io/dragonflydb/dragonfly:v{{tag}}
+
+# base + version: 6502
+ports:
+  redis: 6500
+
+volumes:
+  data: /data
+
+service:
+  command:
+    - dragonfly
+    - --logtostderr
+    - --port={{port}}
+    - --dbnum=64
+    - --dir=/data
+    # Two threads and half a gigabyte: plenty for development.
+    - --proactor_threads=2
+    - --maxmemory=512mb
+    - --snapshot_cron=* * * * *
+  # The image has no redis-cli, so the check speaks the protocol itself.
+  healthcheck:
+    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/{{port}} && printf 'PING\\r\\n' >&3 && read -t 2 reply <&3 && [[ $$reply == +PONG* ]]"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: URL
+    value: "redis://{{host}}:{{port}}/0"
+
+usage:
+  intro: Any Redis client works. Give each project its own database number at the end of the URL (0 to 63).
+  environment:
+    REDIS_URL: "redis://{{host}}:{{port}}/0"

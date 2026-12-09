@@ -1,0 +1,51 @@
+# Redpanda: a Kafka-compatible broker in one process, with a schema registry.
+name: Redpanda
+summary: A Kafka-compatible broker in one process, with a schema registry. One topic prefix per project.
+
+category: messaging
+model: log
+speaks: [kafka, http]
+for: [streaming, pub-sub]
+
+versions: ["26.3.1"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: redpandadata/redpanda:v{{tag}}
+
+# base + version: 19126, 18526. Its admin API stays inside the container.
+ports:
+  kafka: 19100
+  registry: 18500
+
+volumes:
+  data: /var/lib/redpanda/data
+
+service:
+  # dev-container: one core, a little memory, no fsync. Made for this.
+  command:
+    - redpanda
+    - start
+    - --mode=dev-container
+    - --smp=1
+    - --kafka-addr=internal://0.0.0.0:{{port}}
+    # A client is sent to this address after its first contact. It is the one
+    # name that is right inside Docker and on this machine alike.
+    - --advertise-kafka-addr=internal://{{host}}:{{port}}
+    - --schema-registry-addr=0.0.0.0:{{ports.registry}}
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:9644/v1/status/ready"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Bootstrap server
+    value: "{{host}}:{{port}}"
+  - label: Schema registry
+    value: "http://{{host}}:{{ports.registry}}"
+
+usage:
+  intro: It needs no login, and any Kafka client works. Give each project its own topic prefix so their topics stay apart.
+  environment:
+    KAFKA_BROKERS: "{{host}}:{{port}}"
+    SCHEMA_REGISTRY_URL: "http://{{host}}:{{ports.registry}}"

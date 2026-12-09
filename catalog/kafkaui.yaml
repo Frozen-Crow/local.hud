@@ -1,0 +1,37 @@
+# Kafbat UI: a page for Kafka and Redpanda clusters.
+name: Kafka UI
+summary: A page for topics, messages and consumer groups on Kafka and Redpanda.
+
+category: tools
+speaks: [http]
+for: [inspecting]
+
+# ---- What runs --------------------------------------------------------------
+
+image: kafbat/kafka-ui:v1.5.1
+
+ports:
+  http: 18880
+
+# The clusters added on the page.
+volumes:
+  config: /etc/kafkaui
+
+service:
+  environment:
+    SERVER_PORT: "{{port}}"
+    # Clusters are added on the page, and kept.
+    DYNAMIC_CONFIG_ENABLED: "true"
+    DYNAMIC_CONFIG_PATH: /etc/kafkaui/dynamic_config.yaml
+    JAVA_OPTS: -Xms128m -Xmx384m
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}/actuator/health"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# Nothing to add to a project: add a cluster with the bootstrap server shown
+# on Kafka's or Redpanda's card.
+connect:
+  - label: Kafka UI
+    value: "http://{{host}}:{{port}}"
+    link: true

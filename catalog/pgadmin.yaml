@@ -1,0 +1,47 @@
+# pgAdmin: the PostgreSQL page, for every PostgreSQL and TimescaleDB on the plane.
+name: pgAdmin
+summary: A page to browse and query PostgreSQL and TimescaleDB, signed in with their own logins.
+
+category: tools
+speaks: [http]
+for: [inspecting]
+
+# ---- What runs --------------------------------------------------------------
+
+image: dpage/pgadmin4:9
+
+ports:
+  http: 15050
+
+volumes:
+  data: /var/lib/pgadmin
+
+# pgAdmin needs an account even when it asks for no sign-in. Its password is
+# generated on first start and never needed.
+password_file: /var/lib/pgadmin/hud-password
+
+service:
+  environment:
+    PGADMIN_LISTEN_PORT: "{{port}}"
+    # Desktop mode: one person, no sign-in, as it listens on 127.0.0.1.
+    PGADMIN_CONFIG_SERVER_MODE: "False"
+    PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    PGADMIN_DEFAULT_EMAIL: hud@example.com
+    PGADMIN_DEFAULT_PASSWORD_FILE: /var/lib/pgadmin/hud-password
+  entrypoint: ["sh", "-c"]
+  command:
+    - |
+      P=/var/lib/pgadmin/hud-password
+      [ -f $$P ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $$P; chmod 400 $$P; }
+      exec /entrypoint.sh
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}/misc/ping"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# Nothing to add to a project: register a server with the address and login
+# its card shows.
+connect:
+  - label: pgAdmin
+    value: "http://{{host}}:{{port}}"
+    link: true

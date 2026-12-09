@@ -1,0 +1,43 @@
+# Moto: open-source mocks of AWS services, such as S3, SQS, SNS, DynamoDB,
+# Secrets Manager and Lambda's API, behind one address.
+name: Moto
+summary: AWS services such as S3, SQS, SNS and DynamoDB, offline, on one address. Kept in memory.
+
+category: platform
+speaks: [aws, http]
+for: [cloud-services, queues, files]
+
+versions: ["5.2.7"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: motoserver/moto:{{tag}}
+
+# base + version: 14505
+ports:
+  http: 14500
+
+service:
+  # The image's entrypoint is moto_server, bound to every address.
+  command: ["-p", "{{port}}"]
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/moto-api/"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Dashboard, what has been created
+    value: "http://{{host}}:{{port}}/moto-api/"
+    link: true
+  - label: Endpoint, for every service
+    value: "http://{{host}}:{{port}}"
+
+usage:
+  intro: >-
+    AWS SDKs read AWS_ENDPOINT_URL, and any keys work. What is created lasts
+    until Moto restarts, so have each project create what it needs on start.
+  environment:
+    AWS_ENDPOINT_URL: "http://{{host}}:{{port}}"
+    AWS_REGION: us-east-1
+    AWS_ACCESS_KEY_ID: test
+    AWS_SECRET_ACCESS_KEY: test

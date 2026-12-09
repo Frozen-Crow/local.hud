@@ -1,0 +1,42 @@
+# fake-gcs-server: Google Cloud Storage's JSON API, offline.
+name: Cloud Storage emulator
+summary: Google Cloud Storage's API, offline (fake-gcs-server). Give each project its own buckets.
+
+category: storage
+model: object
+speaks: [gcs, http]
+for: [files]
+
+# ---- What runs --------------------------------------------------------------
+
+image: fsouza/fake-gcs-server:1
+
+ports:
+  http: 14450
+
+volumes:
+  data: /storage
+
+service:
+  # The image's entrypoint loads /data at start; these flags follow it.
+  command:
+    - -scheme=http
+    - -port={{port}}
+    # The address it writes into the links it returns.
+    - -public-host={{host}}:{{port}}
+    - -external-url=http://{{host}}:{{port}}
+    - -backend=filesystem
+    - -filesystem-root=/storage
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}/storage/v1/b"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Endpoint
+    value: "http://{{host}}:{{port}}"
+
+usage:
+  intro: Google's clients read the endpoint from STORAGE_EMULATOR_HOST, and need no credentials with it.
+  environment:
+    STORAGE_EMULATOR_HOST: "http://{{host}}:{{port}}"

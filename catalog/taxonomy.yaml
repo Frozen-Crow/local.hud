@@ -26,9 +26,15 @@ categories:
   storage:
     name: Storage
     about: Files and other objects.
+  ai:
+    name: AI
+    about: Language models and embeddings, run on this machine.
+  observability:
+    name: Observability
+    about: Traces, metrics and logs from what you are building.
   platform:
     name: Platform services
-    about: Sign-in, workflows and mail, which apps lean on and do not build.
+    about: Sign-in, workflows, mail, feature flags and cloud services, which apps lean on and do not build.
   tools:
     name: Developer tools
     about: Pages for looking into the other tools.
@@ -45,6 +51,8 @@ models:
   log: Event log
   queue: Queue
   object: Object store
+  graph: Graph
+  time-series: Time series
 
 # One or more per tool: `speaks`. The protocols and APIs a client can use with
 # it. Two tools that speak the same one can stand in for each other.
@@ -54,24 +62,37 @@ speaks:
   mysql: MySQL protocol
   mongodb: MongoDB protocol
   clickhouse: ClickHouse protocol
+  couchdb: CouchDB API
+  bolt: Bolt (Neo4j)
+  influx: InfluxDB line protocol
+  cypher: Cypher
   redis: Redis protocol
   memcached: Memcached protocol
   elasticsearch: Elasticsearch API
   opensearch: OpenSearch API
   s3: S3 API
+  azure: Azure Storage API
+  gcs: Google Cloud Storage API
+  aws: AWS APIs
   amqp: AMQP
   kafka: Kafka protocol
   nats: NATS protocol
+  mqtt: MQTT
   smtp: SMTP
   oidc: OpenID Connect
   saml: SAML
   grpc: gRPC
+  otlp: OpenTelemetry (OTLP)
+  ollama: Ollama API
+  openai: OpenAI API
   http: HTTP API
 
 # One or more per tool: `for`. What people reach for it to do.
 for:
   transactions: Transactions
   documents: JSON documents
+  offline-sync: Offline sync
+  connected-data: Connected data
   analytics: Analytics
   caching: Caching
   sessions: Sessions
@@ -81,9 +102,17 @@ for:
   full-text-search: Full-text search
   vector-search: Vector search
   logs: Logs
+  traces: Traces
+  metrics: Metrics
   files: Files and uploads
   email: Email
   sign-in: Sign-in
   workflows: Workflows
+  feature-flags: Feature flags
+  cloud-services: Cloud services, offline
+  language-models: Language models
+  embeddings: Embeddings
+  iot: Devices and IoT
+  mocking: Mocking APIs
   scheduling: Scheduled jobs
   inspecting: Looking into data

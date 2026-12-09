@@ -50,8 +50,8 @@ const CHECKS = ['A login reaches its own database and nothing else', 'A failed s
     <!-- Grid children get min-w-0, so a long command scrolls in its box instead of widening the page. -->
     <div class="grid items-start gap-14 lg:grid-cols-2">
       <div class="min-w-0">
-        <MarketingSectionHeading eyebrow="MongoDB and PostgreSQL" title="A database for every project, kept in its folder.">
-          Declare MongoDB or PostgreSQL as a Docker Compose service. On <b class="text-ink">up</b>, hud creates the project's own database and login on the shared server and writes the connection string to <code class="font-mono text-ink">.hud/env</code>. On <b class="text-ink">down</b>, it saves the database into the project folder, and loads it again into an empty database next time.
+        <MarketingSectionHeading eyebrow="Seven databases, one way" title="A database for every project, kept in its folder.">
+          Declare MongoDB, PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse or CouchDB as a Docker Compose service. On <b class="text-ink">up</b>, hud creates the project's own database and login on the shared server and writes the connection string to <code class="font-mono text-ink">.hud/env</code>. On <b class="text-ink">down</b>, it saves the database into the project folder, and loads it again into an empty database next time.
         </MarketingSectionHeading>
         <ul class="mt-6 grid gap-2.5">
           <li v-for="item in CHECKS" :key="item" class="flex gap-3 text-body"><span class="font-bold text-ok" aria-hidden="true">✓</span>{{ item }}</li>

@@ -1,0 +1,55 @@
+# Grafana's all-in-one OpenTelemetry image: a collector, with Tempo, Prometheus
+# and Loki behind it and Grafana in front.
+name: OpenTelemetry
+summary: Send traces, metrics and logs over OTLP, and look at them in Grafana. Kept until it is removed.
+
+category: observability
+speaks: [otlp, grpc, http]
+for: [traces, metrics, logs]
+
+# ---- What runs --------------------------------------------------------------
+
+image: grafana/otel-lgtm:0.42.0
+
+ports:
+  grafana: 13000
+  grpc: 14317
+  http: 14318
+
+service:
+  environment:
+    GF_SERVER_HTTP_PORT: "{{port}}"
+    # One person on 127.0.0.1: no sign-in.
+    GF_AUTH_ANONYMOUS_ENABLED: "true"
+    GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    GF_AUTH_DISABLE_LOGIN_FORM: "true"
+  entrypoint: ["bash", "-c"]
+  # The collector's ports are in its own configuration, and the image checks
+  # Grafana on its usual port, so both are moved before it starts.
+  command:
+    - |
+      cd /otel-lgtm
+      sed -i 's/0.0.0.0:4317/0.0.0.0:{{ports.grpc}}/; s/0.0.0.0:4318/0.0.0.0:{{ports.http}}/' otelcol-config.yaml
+      sed -i 's#127.0.0.1:4318#127.0.0.1:{{ports.http}}#' obi-config.yaml
+      sed -i 's#127.0.0.1:3000/api/health#127.0.0.1:{{port}}/api/health#' run-all.sh
+      exec ./entrypoint.sh ./run-all.sh
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/api/health"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Grafana
+    value: "http://{{host}}:{{port}}"
+    link: true
+  - label: OTLP over gRPC
+    value: "http://{{host}}:{{ports.grpc}}"
+  - label: OTLP over HTTP
+    value: "http://{{host}}:{{ports.http}}"
+
+usage:
+  intro: Point the project's OpenTelemetry SDK here, and give it a service name of its own.
+  environment:
+    OTEL_EXPORTER_OTLP_ENDPOINT: "http://{{host}}:{{ports.http}}"
+    OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+    OTEL_SERVICE_NAME: my-project

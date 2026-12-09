@@ -152,6 +152,9 @@ export class Monitor {
           hasDatabases: tool.databases,
           // What a project's database holds, for the Databases tab: documents, rows.
           databaseObjects: tool.projects?.objects ?? null,
+          // Databases it keeps on other tools, and the tools that keep one on it.
+          needs: tool.needs.map((need) => ({ id: need.id, database: need.tenant })),
+          usedBy: this.tools.filter((other) => other.needs.some((need) => need.id === tool.id)).map((other) => other.id),
           keepsData: tool.volumes.length > 0,
           // With Docker down nothing is known about a tool, which is not the same as it being absent.
           ...(this.docker.ok

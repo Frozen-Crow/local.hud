@@ -1,0 +1,41 @@
+# WireMock: a fake HTTP API, with stubs set over its admin API or in files.
+name: WireMock
+summary: A fake HTTP API to test against. Stubs are added over its admin API and kept.
+
+category: tools
+speaks: [http]
+for: [mocking]
+
+versions: ["3.13.2"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: wiremock/wiremock:{{tag}}
+
+# base + version: 18703
+ports:
+  http: 18700
+
+# Stubs saved over the admin API (mappings/) and the files they serve (__files/).
+volumes:
+  data: /home/wiremock
+
+service:
+  command: ["--port", "{{port}}", "--root-dir", "/home/wiremock", "--global-response-templating", "--disable-banner"]
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/__admin/health"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Base URL
+    value: "http://{{host}}:{{port}}"
+  - label: Admin API, its stubs
+    value: "http://{{host}}:{{port}}/__admin/mappings"
+
+usage:
+  intro: >-
+    Point the client the project tests at this address. Give each project's
+    stubs a path prefix, and save them with POST /__admin/mappings/save.
+  environment:
+    API_BASE_URL: "http://{{host}}:{{port}}"

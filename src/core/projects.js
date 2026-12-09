@@ -27,8 +27,16 @@ import { flush } from '../utils/files.js';
 /** The names of the scripts every `projects:` section has. */
 export const SCRIPTS = ['provision', 'inspect', 'list', 'remove', 'empty', 'dump', 'restore'];
 
-/** What a script may read from its environment. catalog/README.md lists them. */
+/**
+ * What a script may read from its environment. catalog/README.md lists them.
+ * Each port is also there by name: HUD_PORT_NATIVE for a port called "native".
+ */
 export const SCRIPT_ENV = ['HUD_PORT', 'HUD_HOST', 'HUD_CONTAINER', 'HUD_PASSWORD_FILE', 'HUD_TENANT', 'HUD_TENANT_PASSWORD', 'HUD_DIR', 'HUD_KEY', 'HUD_ADOPT'];
+
+/** The tool's ports, by name, as a script sees them. */
+export function portEnv(tool) {
+  return Object.fromEntries(tool.ports.map(({ name, port }) => [`HUD_PORT_${name.toUpperCase()}`, String(port)]));
+}
 
 function spec(tool) {
   if (!tool.projects) throw new HudError(`${tool.name} does not keep a database per project`);
@@ -40,6 +48,7 @@ function script(tool, name, env = {}, { stdin, stdout } = {}) {
   const p = spec(tool);
   const vars = {
     HUD_PORT: String(tool.port),
+    ...portEnv(tool),
     HUD_HOST: tool.host,
     HUD_CONTAINER: tool.container,
     HUD_PASSWORD_FILE: tool.passwordFile,

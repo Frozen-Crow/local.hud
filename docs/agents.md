@@ -64,7 +64,7 @@ is not running, the same way `hud` does.
 | `restart_tool` | Restart a tool and wait until it is ready |
 | `remove_tool` | Remove a tool's container. Its data is kept |
 | `tool_logs` | The last lines a tool wrote |
-| `list_databases` | The project databases on a MongoDB or PostgreSQL version |
+| `list_databases` | The project databases on a tool that keeps one per project (MongoDB, PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse, CouchDB) |
 | `create_database` | A database and login for a project folder. The connection string goes to the folder's `env` file |
 | `save_database` | Save a project database into its folder now |
 | `sync_catalog` | Fetch the tools added on GitHub since this version |
@@ -81,8 +81,8 @@ Two things are left to you, on the page:
 - **Deleting data.** "Delete with all data…" and deleting a project database
   cannot be undone, so an agent cannot do either.
 - **Reading admin passwords.** An agent sees addresses with the password
-  masked. A project should not run as the admin anyway: MongoDB and PostgreSQL projects get
-  a login of their own through Docker Compose or `create_database`, and that
+  masked. A project should not run as the admin anyway: on a database that
+  keeps one per project, a project gets a login of its own through Docker Compose or `create_database`, and that
   login's connection string is written to the project's `.hud/env`, where the
   project reads it.
 

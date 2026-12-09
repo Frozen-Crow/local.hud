@@ -1,0 +1,43 @@
+# Ollama: one shared model server, with the models it has pulled.
+name: Ollama
+summary: Language models and embeddings on this machine, behind one API. In Docker it runs on the CPU.
+
+category: ai
+speaks: [ollama, openai, http]
+for: [language-models, embeddings]
+
+# ---- What runs --------------------------------------------------------------
+
+image: ollama/ollama:0.40.21
+
+# Not Ollama's own 11434, which the Ollama app on this machine may be using.
+ports:
+  http: 21434
+
+volumes:
+  models: /root/.ollama
+
+service:
+  environment:
+    # The server listens here, and the ollama command inside talks to it here.
+    OLLAMA_HOST: "0.0.0.0:{{port}}"
+    # Keep a model loaded for half an hour after it was last used.
+    OLLAMA_KEEP_ALIVE: 30m
+  healthcheck:
+    test: ["CMD", "ollama", "list"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Ollama API
+    value: "http://{{host}}:{{port}}"
+  - label: OpenAI-compatible API
+    value: "http://{{host}}:{{port}}/v1"
+
+usage:
+  intro: >-
+    Pull a model once, for every project: docker exec {{container}} ollama pull llama3.2.
+    Clients that speak the OpenAI API use the second address, with any API key.
+  environment:
+    OLLAMA_HOST: "http://{{host}}:{{port}}"
+    OPENAI_BASE_URL: "http://{{host}}:{{port}}/v1"

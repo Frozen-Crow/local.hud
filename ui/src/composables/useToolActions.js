@@ -34,7 +34,12 @@ export function useToolActions() {
           `This removes ${tool.name} and deletes everything stored in it. It cannot be undone.`,
           tool.hasDatabases
             ? 'Projects that saved their database keep that copy in their own folder and load it again on their next start.'
-            : 'Nothing else on the plane is affected.',
+            : tool.needs.length
+              ? `Its database on ${tool.needs.map((need) => need.id).join(' and ')} is deleted too.`
+              : 'Nothing else on the plane is affected.',
+          ...(tool.usedBy.length
+            ? [`${tool.usedBy.join(', ')} ${tool.usedBy.length === 1 ? 'keeps its' : 'keep their'} data here, and lose${tool.usedBy.length === 1 ? 's' : ''} it too.`]
+            : []),
         ],
         confirmLabel: 'Delete everything',
         danger: true,

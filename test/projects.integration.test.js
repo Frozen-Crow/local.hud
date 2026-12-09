@@ -15,6 +15,7 @@ import { keyOf } from '../src/core/project.js';
  *
  *   HUD_IT=1 node --test test/projects.integration.test.js
  *   HUD_TOOLS=postgres HUD_IT=1 node --test test/projects.integration.test.js
+ *   HUD_VERSIONS=all HUD_IT=1 node --test test/projects.integration.test.js
  *
  * Each tool runs on a plane of its own ("hudproj", ports +650) and is removed
  * with its data afterwards. A new engine adds one entry to WRITE below: how
@@ -39,12 +40,55 @@ const WRITE = {
     count: (tool, url) => Number(sh('docker', ['exec', '-i', tool.container, 'psql', '-tA', url, '-c', 'SELECT count(*) FROM things']).stdout.trim()),
     other: (tool, url, otherDb) => sh('docker', ['exec', '-i', tool.container, 'psql', '-v', 'ON_ERROR_STOP=1', url.replace(/\/[^/]+$/, `/${otherDb}`), '-c', 'SELECT 1']),
   },
+  couchdb: {
+    write: (tool, url) => sh('docker', ['exec', '-i', tool.container, 'curl', '-fsS', '-X', 'POST', '-H', 'Content-Type: application/json', '-d', '{"n":1}', url]),
+    count: (tool, url) => Number(/"doc_count":(\d+)/.exec(sh('docker', ['exec', '-i', tool.container, 'curl', '-fsS', url]).stdout)?.[1]),
+    other: (tool, url, otherDb) => sh('docker', ['exec', '-i', tool.container, 'curl', '-fsS', url.replace(/\/[^/]+$/, `/${otherDb}`)]),
+  },
+  // A hypertable, so the saved copy has to carry Timescale's own catalog too.
+  timescaledb: {
+    write: (tool, url) => sh('docker', ['exec', '-i', tool.container, 'psql', '-v', 'ON_ERROR_STOP=1', url, '-c',
+      "CREATE TABLE things (t timestamptz NOT NULL, n int); SELECT create_hypertable('things', by_range('t')); INSERT INTO things VALUES (now(), 1);"]),
+    count: (tool, url) => Number(sh('docker', ['exec', '-i', tool.container, 'psql', '-tA', url, '-c', 'SELECT count(*) FROM things']).stdout.trim()),
+    other: (tool, url, otherDb) => sh('docker', ['exec', '-i', tool.container, 'psql', '-v', 'ON_ERROR_STOP=1', url.replace(/\/[^/]+$/, `/${otherDb}`), '-c', 'SELECT 1']),
+  },
+  clickhouse: (() => {
+    const run = (tool, url, query) => {
+      const u = new URL(url);
+      const native = tool.ports.find((p) => p.name === 'native').port;
+      return sh('docker', ['exec', '-i', tool.container, 'clickhouse-client', '-h', '127.0.0.1', '--port', String(native),
+        '-u', u.username, '--password', u.password, '-d', u.pathname.slice(1), '-n', '-q', query]);
+    };
+    return {
+      write: (tool, url) => run(tool, url, 'CREATE TABLE things (n UInt32) ENGINE = MergeTree ORDER BY n; INSERT INTO things VALUES (1);'),
+      count: (tool, url) => Number(run(tool, url, 'SELECT count() FROM things').stdout.trim()),
+      other: (tool, url, otherDb) => run(tool, url, `CREATE TABLE ${otherDb}.x (n UInt32) ENGINE = Memory`),
+    };
+  })(),
+  mysql: mysqlLike('mysql'),
+  mariadb: mysqlLike('mariadb'),
 };
 
-// The newest version of each tool that keeps project databases.
+/** MySQL and MariaDB: their clients take the URL's parts, not the URL. */
+function mysqlLike(client) {
+  const run = (tool, url, db, query) => {
+    const u = new URL(url);
+    return sh('docker', ['exec', '-i', tool.container, client, '--protocol=TCP', '-h', u.hostname, '-P', u.port,
+      '-u', decodeURIComponent(u.username), `-p${decodeURIComponent(u.password)}`, '-N', '-B', db ?? u.pathname.slice(1), '-e', query]);
+  };
+  return {
+    write: (tool, url) => run(tool, url, null, 'CREATE TABLE things (n int); INSERT INTO things VALUES (1);'),
+    count: (tool, url) => Number(run(tool, url, null, 'SELECT COUNT(*) FROM things').stdout.trim()),
+    other: (tool, url, otherDb) => run(tool, url, otherDb, 'SELECT 1'),
+  };
+}
+
+// The newest version of each tool that keeps project databases, or every
+// version with HUD_VERSIONS=all.
+const every = process.env.HUD_VERSIONS === 'all';
 const tools = catalog({ plane: PLANE, portOffset: OFFSET })
   .filter((t) => t.projects && (only.length === 0 || only.includes(t.kind)))
-  .filter((t, i, all) => all.findIndex((other) => other.kind === t.kind) === i);
+  .filter((t, i, all) => every || all.findIndex((other) => other.kind === t.kind) === i);
 
 describe('project databases, on every tool that offers them', { skip: !enabled && 'set HUD_IT=1 to run (needs Docker)' }, () => {
   let root;
@@ -117,6 +161,14 @@ describe('project databases, on every tool that offers them', { skip: !enabled &
       await projects.load(tool, 'site_a', archive);
       assert.equal(io.count(tool, url), 1, 'the saved copy loads back');
       assert.equal((await projects.inspect(tool, 'site_a')).owner, folder, 'and the database still knows its folder');
+
+      // The same saved copy loads under another project's name, for that project's login.
+      const c = { tenant: 'site_c', password: 'cccccccccccccccccccc', key: keyOf('cccccccccccccccccccc'), dir: join(root, 'c', '.hud') };
+      await projects.provision(tool, c);
+      await projects.load(tool, 'site_c', archive);
+      assert.equal(io.count(tool, projects.connectionString(tool, 'site_c', c.password)), 1, 'it loads under another name');
+      assert.equal((await projects.inspect(tool, 'site_c')).owner, c.dir, 'and belongs to that project');
+      await projects.remove(tool, 'site_c');
 
       // A load that fails leaves the database empty and the login in place.
       const broken = join(folder, tool.kind, 'broken');

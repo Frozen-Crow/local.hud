@@ -1,0 +1,48 @@
+# Eclipse Mosquitto: an MQTT broker, also over WebSockets for browsers.
+name: Mosquitto
+summary: An MQTT broker for devices and apps, also over WebSockets. Give each project a topic prefix.
+
+category: messaging
+speaks: [mqtt]
+for: [pub-sub, iot]
+
+versions: ["2"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: eclipse-mosquitto:{{version}}
+
+# base + version: 21802 and 21902
+ports:
+  mqtt: 21800
+  ws: 21900
+
+volumes:
+  data: /mosquitto/data
+
+service:
+  # Its log file is also on stdout, which `docker logs` shows.
+  tmpfs:
+    - /mosquitto/log
+  entrypoint: ["sh", "-c"]
+  # The listeners are Mosquitto's own configuration, so it is written before
+  # the image's entrypoint takes over. No login: it listens on 127.0.0.1.
+  command:
+    - |
+      printf 'persistence true\npersistence_location /mosquitto/data/\nlog_dest stdout\nlistener {{port}}\nallow_anonymous true\nlistener {{ports.ws}}\nprotocol websockets\n' > /mosquitto/config/hud.conf
+      exec /docker-entrypoint.sh /usr/sbin/mosquitto -c /mosquitto/config/hud.conf
+  healthcheck:
+    test: ["CMD-SHELL", "mosquitto_sub -p {{port}} -t '$$SYS/broker/version' -C 1 -W 5 > /dev/null"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: MQTT
+    value: "mqtt://{{host}}:{{port}}"
+  - label: MQTT over WebSockets
+    value: "ws://{{host}}:{{ports.ws}}"
+
+usage:
+  intro: It needs no login. Give each project its own topic prefix so their messages stay apart.
+  environment:
+    MQTT_URL: "mqtt://{{host}}:{{port}}"

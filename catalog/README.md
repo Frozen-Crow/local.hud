@@ -104,12 +104,13 @@ Where each one appears on the page is in [`ui/SPEC.md`](../ui/SPEC.md#where-a-to
 | `model` | no | The shape of what it stores or moves. One key from the taxonomy. Leave it out for a tool that holds no data of its own. |
 | `speaks` | yes | The protocols and APIs a client can use with it. One or more keys from the taxonomy. |
 | `for` | yes | What people reach for it to do. One or more keys from the taxonomy. |
-| `versions` | no | Major versions, newest first: `["8", "7"]`, or exact ones: `["8.19.26"]`. Each is its own instance. Leave it out for a tool that has one instance. |
+| `versions` | no | Major versions, newest first: `["8", "7"]`, calendar ones: `["2026"]`, or exact ones: `["8.19.26"]`. Each is its own instance. Leave it out for a tool that has one instance. |
 | `image` | yes | The image, with a tag. With `versions`, the tag must use `{{version}}` or `{{tag}}`. |
 | `ports` | yes | `name: number`, at least one. The first is the main one. See [Ports](#ports). |
 | `volumes` | no | `name: /path/in/container` for everything the tool has to keep. |
 | `password_file` | no | The path inside the container where the tool keeps the password it generated. See [Passwords](#passwords). |
 | `projects` | no | How the tool gives each project its own database and login: scripts hud runs in its container. See [Project databases](#project-databases). |
+| `needs` | no | Databases the tool keeps on other tools, such as Unleash on PostgreSQL. See [Tools that need another](#tools-that-need-another). |
 | `service` | no | Anything else the Compose service needs: `command`, `entrypoint`, `environment`, `healthcheck`. See [The service](#the-service). |
 | `connect` | yes | The addresses people copy or open, in order. See [Addresses](#addresses). |
 | `usage` | no | How a project uses the tool. See [Usage](#usage). |
@@ -141,7 +142,8 @@ port: see `--port {{port}}` above.
 - Pick base numbers between 1025 and 60000 that no other file uses. `npm test`
   refuses a clash.
 - With `versions`, the version is added to each base: base 6300 gives 6307 for
-  version 7. Leave room above the base for the versions to come.
+  version 7, and base 40000 gives 42026 for version 2026. Leave room above the
+  base for the versions to come.
 - hud publishes every port on 127.0.0.1 only.
 
 ## The service
@@ -268,7 +270,8 @@ A tool's logo is `<kind>.svg` beside its file: `postgres.svg` for
 ## Project databases
 
 A tool can give each project its own database and login on the shared server.
-MongoDB and PostgreSQL do. The tool file's `projects:` section says how, as
+MongoDB, PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse and CouchDB do. The tool
+file's `projects:` section says how, as
 seven short scripts hud runs inside the tool's own container. There is no
 JavaScript to write.
 
@@ -332,6 +335,7 @@ name or password can't change what the script does:
 | Variable | Is |
 | --- | --- |
 | `HUD_PORT` | The tool's first port, inside the container |
+| `HUD_PORT_<NAME>` | Each of its ports by name: `HUD_PORT_NATIVE` for a port called `native` |
 | `HUD_HOST`, `HUD_CONTAINER` | Its address and container name |
 | `HUD_PASSWORD_FILE` | Where the admin password is, inside the container |
 | `HUD_TENANT` | The project's database and login name. Lowercase letters, digits and `_`, at most 63 |
@@ -360,8 +364,10 @@ whose last error line is shown to the person.
 is true when it holds no collections or tables of its own.
 
 **Who owns a database.** A login remembers the folder it was made for and the
-`HUD_KEY` it was made with: MongoDB keeps them in the user's `customData`,
-PostgreSQL in the database's comment. `provision` decides:
+`HUD_KEY` it was made with, somewhere only the admin can change. MongoDB keeps
+them in the user's `customData`, PostgreSQL and ClickHouse in the database's
+comment, MySQL and MariaDB in a `hud.owners` table, CouchDB in the database's
+security object. `provision` decides:
 
 | When the login | status | and does |
 | --- | --- | --- |
@@ -384,9 +390,62 @@ an empty database never replaces a saved copy.
 
 `HUD_TOOLS=<tool> HUD_IT=1 node --test test/projects.integration.test.js`
 runs the tool through all of the above on a throwaway plane: create, own,
-move, refuse, adopt, list, save, empty, load, a failed load, and remove. It
-needs one entry in the test's `WRITE` list: how to write a record through the
-project's own login, and count them.
+move, refuse, adopt, list, save, empty, load, load under another project's
+name, a failed load, and remove. It checks the newest version of each tool;
+`HUD_VERSIONS=all` checks every one. It needs one entry in the test's `WRITE`
+list: how to write a record through the project's own login, and count them.
+
+A few things the seven that exist have learned:
+
+- **Put nothing from a project into the script's text.** Check the name and
+  key against what they may be (`[a-z0-9_]`, hex) at the top of the prelude;
+  pass anything else (the folder) as a query parameter, base64, or a file.
+- **Keep the admin password off command lines.** Read it from
+  `HUD_PASSWORD_FILE` into an environment variable or an option file the
+  client reads from a pipe.
+- **Use `set -o pipefail`** when a dump or restore is a pipeline, or a failed
+  first step looks like success.
+- **A dump that names its database** (a backup, a `CREATE DATABASE`) has to load
+  under another name: the test checks it.
+- **Restore as the project's login when the engine allows it** (PostgreSQL's
+  `--role`). When it cannot, as with TimescaleDB, whose restore writes its own
+  catalog, restore as the admin and then hand what was made to the project's
+  login, so nothing in its database runs with the admin's rights.
+
+## Tools that need another
+
+Some tools keep their own data in a database they do not bring: Unleash keeps
+its feature flags in PostgreSQL. `needs:` names that database, and hud gives
+the tool one of its own, exactly as it gives one to a Compose project:
+
+```yaml
+needs:
+  - engine: postgres           # a tool file with a projects: section
+    version: "18"              # one of its versions; leave out for a tool without
+    env:                       # the variables the tool gets
+      DATABASE_URL: "{{url}}"
+```
+
+Before the tool starts, hud starts that PostgreSQL if it is not running,
+creates a database and login named `hud_<id>` (`hud_unleash_8`), and writes the
+variables into `~/.hud/tools/<id>/env`, which only this tool's service reads.
+That folder owns the database, by the same rules as a project folder, and holds
+its login. **Delete with all data** on the tool drops the database too.
+
+| In `env` | Becomes |
+| --- | --- |
+| `{{url}}` | The database's connection string, from the other tool's `projects.url` |
+| `{{host}}`, `{{port}}` | The other tool's address and first port |
+| `{{tenant}}` | The database's name, which is also its login |
+| `{{tenant_password}}` | That login's password |
+
+A tool that wants the parts rather than a URL uses them, as a JDBC tool would:
+`KC_DB_URL: "jdbc:postgresql://{{host}}:{{port}}/{{tenant}}"`.
+
+The rules: the other tool must be in the catalog with a `projects:` section and
+the version asked for, and must need nothing itself, so starting a tool starts
+at most one more. The other tool's admin password never leaves its container.
+The page shows on both cards which tool keeps its data where.
 
 ## Not supported yet
 

@@ -5,7 +5,8 @@ import { HudError, tail } from '../utils/errors.js';
 import { planeEnv, run } from '../utils/exec.js';
 import { writeFileAtomic } from '../utils/files.js';
 import { withLock } from '../utils/lock.js';
-import { renderCompose } from './catalog.js';
+import { findTool, renderCompose } from './catalog.js';
+import { giveDatabases } from './needs.js';
 
 /**
  * The plane: one Compose project that runs one shared instance of each tool
@@ -182,11 +183,21 @@ export function withPlaneLock(home, fn) {
  * @param {string} home
  * @param {PlaneConfig} config
  * @param {Tool} tool
- * @param {{ force?: boolean, onStart?: (info: { pull: boolean }) => void }} [options]
+ * @param {{ force?: boolean, onStart?: (info: { pull: boolean }) => void, onNeed?: (other: Tool) => void }} [options]
  * @returns {Promise<boolean>} true when the tool was already healthy
  */
-export async function ensureInstance(home, config, tool, { force = false, onStart } = {}) {
+export async function ensureInstance(home, config, tool, { force = false, onStart, onNeed } = {}) {
   if (!force && (await containerState(tool)) === 'healthy') return true;
+
+  // A tool that keeps its data on another starts that one first, then gets its
+  // database there (see needs.js). A needed tool needs nothing itself.
+  for (const need of tool.needs ?? []) {
+    const other = findTool(config, need.id);
+    if (!other) throw new HudError(`${tool.name} keeps its data in ${need.id}, which is not in the catalog`);
+    if ((await containerState(other)) !== 'healthy') onNeed?.(other);
+    await ensureInstance(home, config, other);
+  }
+  if (tool.needs?.length) await giveDatabases(home, config, tool);
 
   await withPlaneLock(home, async () => {
     if (!force && (await containerState(tool)) === 'healthy') return;

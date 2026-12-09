@@ -1,0 +1,32 @@
+# Redis Insight: the Redis page, for Redis, Valkey and Dragonfly on the plane.
+name: Redis Insight
+summary: A page to browse and query Redis, Valkey and Dragonfly, by the address on their cards.
+
+category: tools
+speaks: [http]
+for: [inspecting]
+
+# ---- What runs --------------------------------------------------------------
+
+image: redis/redisinsight:3.10
+
+ports:
+  http: 15540
+
+volumes:
+  data: /data
+
+service:
+  environment:
+    RI_APP_HOST: 0.0.0.0
+    RI_APP_PORT: "{{port}}"
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}/api/health"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# Nothing to add to a project: add a database with the address its card shows.
+connect:
+  - label: Redis Insight
+    value: "http://{{host}}:{{port}}"
+    link: true
