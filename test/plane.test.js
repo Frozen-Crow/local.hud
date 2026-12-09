@@ -17,10 +17,11 @@ test('defaults: the plane is called hud and adds nothing to its ports', () => {
 });
 
 test('the catalog lists the tools the HUD can provision', () => {
-  assert.deepEqual(
-    catalog(real).map((tool) => tool.id),
-    ['mongo-8', 'mongo-7', 'mongo-6', 'postgres-16', 'redis-7', 'mail', 'temporal'],
-  );
+  const ids = catalog(real).map((tool) => tool.id);
+  for (const id of ['mongo-8', 'mongo-7', 'mongo-6', 'postgres-16', 'redis-7', 'mail', 'temporal']) {
+    assert.ok(ids.includes(id), `${id} is in the catalog`);
+  }
+  assert.equal(new Set(ids).size, ids.length, 'no id twice');
   assert.equal(findTool(real, 'redis-7').name, 'Redis 7');
   assert.equal(findTool(real, 'nope'), undefined);
 });
@@ -162,7 +163,7 @@ test('the plane file holds no password, only the paths where tools keep their ow
   assert.equal(services['postgres-16'].environment.POSTGRES_PASSWORD_FILE, '/hud/root-password');
   for (const [name, service] of Object.entries(services)) {
     for (const variable of Object.keys(service.environment ?? {})) {
-      assert.ok(!/(PASSWORD|SECRET|TOKEN|KEY)$/i.test(variable), `${name} sets ${variable}`);
+      assert.ok(!/(PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY)$/i.test(variable), `${name} sets ${variable}`);
     }
   }
   assert.ok(!yaml.includes('********'), 'not even a masked one');

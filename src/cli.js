@@ -1,6 +1,7 @@
 import { composeCommand } from './commands/compose.js';
 import { openCommand, serveCommand, statusCommand, stopCommand } from './commands/hud.js';
 import { initCommand } from './commands/init.js';
+import { syncCommand } from './commands/sync.js';
 import { version } from './server/index.js';
 import { HudError } from './utils/errors.js';
 import * as protocol from './utils/protocol.js';
@@ -12,6 +13,8 @@ Usage:
   hud stop          Stop the HUD. Tools on the plane keep running.
   hud status        Say whether the HUD is running, and where.
   hud serve         Run the HUD in this terminal instead of in the background.
+  hud sync          Bring the catalog of tools up to date from GitHub.
+                    --built-in goes back to the one that shipped.
 
 Plumbing:
   hud compose ...   Called by Docker Compose for services with provider type "hud".
@@ -40,6 +43,9 @@ export async function main(argv) {
         break;
       case 'compose':
         process.exitCode = await composeCommand(rest);
+        break;
+      case 'sync':
+        process.exitCode = await syncCommand(rest);
         break;
       case 'init':
         process.exitCode = await initCommand(rest);

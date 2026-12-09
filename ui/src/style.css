@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@plugin "@tailwindcss/typography";
 
 /*
  * Every colour in the HUD is one of these tokens. Components use the Tailwind
@@ -68,6 +69,54 @@
   /* System fonts only: the HUD has to work with no network. */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/*
+ * The documentation pages are Markdown turned into plain elements, which is
+ * what the typography plugin is for. This maps its colours onto the tokens
+ * above, so the pages follow the theme like everything else.
+ */
+@utility prose-hud {
+  --tw-prose-body: var(--hud-ink);
+  --tw-prose-headings: var(--hud-ink);
+  --tw-prose-lead: var(--hud-muted);
+  --tw-prose-links: var(--hud-accent);
+  --tw-prose-bold: var(--hud-ink);
+  --tw-prose-counters: var(--hud-muted);
+  --tw-prose-bullets: var(--hud-muted);
+  --tw-prose-hr: var(--hud-line);
+  --tw-prose-quotes: var(--hud-ink);
+  --tw-prose-quote-borders: var(--hud-line);
+  --tw-prose-captions: var(--hud-muted);
+  --tw-prose-code: var(--hud-ink);
+  --tw-prose-pre-code: var(--hud-ink);
+  --tw-prose-pre-bg: var(--hud-sunken);
+  --tw-prose-th-borders: var(--hud-line);
+  --tw-prose-td-borders: var(--hud-line);
+
+  /* Headings stop below the sticky header when a link jumps to them. */
+  & :where(h1, h2, h3, h4) {
+    scroll-margin-top: 5rem;
+  }
+  /* Code in a sentence is shown as code, without the plugin's backticks. */
+  & :where(code):not(:where(pre *)) {
+    border-radius: 0.25rem;
+    background: var(--hud-sunken);
+    padding: 0.1em 0.35em;
+    font-weight: 500;
+  }
+  & :where(code):not(:where(pre *))::before,
+  & :where(code):not(:where(pre *))::after {
+    content: none;
+  }
+  & :where(pre) {
+    border: 1px solid var(--hud-line);
+  }
+  /* The tables are wide: they scroll inside the page, never the page itself. */
+  & :where(table) {
+    display: block;
+    overflow-x: auto;
+  }
 }
 
 @layer base {

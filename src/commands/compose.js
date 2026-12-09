@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import * as mongo from '../core/mongo.js';
-import { findVersion, resolveVersion } from '../core/catalog.js';
+import { findVersion, resolveVersion, useSyncedCatalog } from '../core/catalog.js';
 import { containerState, ensureInstance, hudHome, loadConfig } from '../core/plane.js';
 import * as project from '../core/project.js';
+import { syncedDir } from '../core/sync.js';
 import { parseComposeArgs } from '../utils/args.js';
 import { HudError } from '../utils/errors.js';
 import { run } from '../utils/exec.js';
@@ -86,12 +87,13 @@ async function context({ project: projectName, service, options }) {
   if (options.engine !== 'mongo' && options.engine !== 'mongodb') {
     throw new HudError(`engine "${options.engine ?? ''}" is not supported yet (supported: mongo)`);
   }
+  const home = hudHome();
+  useSyncedCatalog(syncedDir(home)); // the same catalog the HUD of this plane shows
   resolveVersion('mongo', options.version); // refused before anything is read or touched
   if (options.env !== undefined && !isEnvName(options.env)) {
     throw new HudError(`option env: "${options.env}" is not a usable variable name`);
   }
 
-  const home = hudHome();
   const config = loadConfig(home);
   return {
     home,

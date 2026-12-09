@@ -8,7 +8,14 @@ const props = defineProps({
   options: { type: Array, required: true },
   /** What is being chosen, for people who cannot see where the control sits. */
   label: { type: String, required: true },
+  /** sm: beside a title, in the mono face. md: in a row of form controls. */
+  size: { type: String, default: 'sm' },
 });
+
+const SIZES = {
+  sm: 'h-7 gap-1 pr-1 pl-2 font-mono text-xs',
+  md: 'h-9 gap-2 pr-2 pl-3 text-sm',
+};
 const selected = defineModel({ type: [String, Number], required: true });
 
 const current = computed(() => props.options.find((option) => option.value === selected.value));
@@ -16,9 +23,10 @@ const current = computed(() => props.options.find((option) => option.value === s
 
 <template>
   <Listbox v-model="selected" as="div" class="relative">
-    <ListboxLabel class="sr-only">{{ label }}</ListboxLabel>
+    <ListboxLabel as="span" class="sr-only">{{ label }}</ListboxLabel>
     <ListboxButton
-      class="flex h-7 items-center gap-1 rounded-md border border-line bg-surface pr-1 pl-2 font-mono text-xs font-medium text-ink hover:border-muted"
+      class="flex items-center rounded-md border border-line bg-surface font-medium whitespace-nowrap text-ink hover:border-muted"
+      :class="SIZES[size]"
     >
       {{ current?.label }}
       <ChevronUpDownIcon class="size-4 text-muted" aria-hidden="true" />

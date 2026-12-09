@@ -1,0 +1,49 @@
+# OpenSearch: one single-node cluster per major version, for development.
+name: OpenSearch
+summary: One single-node cluster with security off. Give each project an index prefix.
+
+category: search
+model: search-index
+speaks: [opensearch, http]
+for: [full-text-search, vector-search, logs, analytics]
+
+# One instance per major version, newest first.
+versions: ["3", "2"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: opensearchproject/opensearch:{{version}}
+
+# base + version: 19303, 19302
+ports:
+  http: 19300
+
+volumes:
+  data: /usr/share/opensearch/data
+
+service:
+  environment:
+    discovery.type: single-node
+    http.port: "{{port}}"
+    # A development machine: no TLS and no logins.
+    DISABLE_SECURITY_PLUGIN: "true"
+    DISABLE_INSTALL_DEMO_CONFIG: "true"
+    # Half a gigabyte of heap. The default would take half of Docker's memory.
+    OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    # Docker's disk is shared and often nearly full, which would otherwise
+    # turn every index read-only.
+    cluster.routing.allocation.disk.threshold_enabled: "false"
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null 'http://127.0.0.1:{{port}}/_cluster/health?wait_for_status=yellow&timeout=1s'"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: URL
+    value: "http://{{host}}:{{port}}"
+    link: true
+
+usage:
+  intro: It needs no login. Give each project its own index prefix so their indices stay apart.
+  environment:
+    OPENSEARCH_URL: "http://{{host}}:{{port}}"

@@ -1,0 +1,89 @@
+# The words the HUD groups, searches and filters tools by.
+#
+# A tool file picks from these lists by key (the word on the left). The page
+# shows the name on the right. A tool file cannot use a word that is not here:
+# add it in the same pull request, and say what it means if the name does not.
+#
+# The lists are kept short on purpose. A word earns its place when it answers a
+# question someone actually asks ("what here speaks the Redis protocol?"), and
+# when at least one tool has it.
+
+# One per tool: `category`. What part of a stack the tool is. These are the
+# headings on the page, in this order.
+categories:
+  databases:
+    name: Databases
+    about: Where a project's records live.
+  caches:
+    name: Caches
+    about: Fast lookups, sessions and counters, kept in memory.
+  search:
+    name: Search
+    about: Finding things by their text or by their meaning.
+  messaging:
+    name: Messaging
+    about: Queues, streams and events between the parts of a system.
+  storage:
+    name: Storage
+    about: Files and other objects.
+  platform:
+    name: Platform services
+    about: Sign-in, workflows and mail, which apps lean on and do not build.
+  tools:
+    name: Developer tools
+    about: Pages for looking into the other tools.
+
+# At most one per tool: `model`. The shape of what it stores or moves. Leave it
+# out for a tool that holds no data of its own.
+models:
+  relational: Relational
+  document: Document
+  key-value: Key-value
+  columnar: Columnar
+  search-index: Search index
+  vector: Vector
+  log: Event log
+  queue: Queue
+  object: Object store
+
+# One or more per tool: `speaks`. The protocols and APIs a client can use with
+# it. Two tools that speak the same one can stand in for each other.
+speaks:
+  sql: SQL
+  postgres: PostgreSQL protocol
+  mysql: MySQL protocol
+  mongodb: MongoDB protocol
+  clickhouse: ClickHouse protocol
+  redis: Redis protocol
+  memcached: Memcached protocol
+  elasticsearch: Elasticsearch API
+  opensearch: OpenSearch API
+  s3: S3 API
+  amqp: AMQP
+  kafka: Kafka protocol
+  nats: NATS protocol
+  smtp: SMTP
+  oidc: OpenID Connect
+  saml: SAML
+  grpc: gRPC
+  http: HTTP API
+
+# One or more per tool: `for`. What people reach for it to do.
+for:
+  transactions: Transactions
+  documents: JSON documents
+  analytics: Analytics
+  caching: Caching
+  sessions: Sessions
+  queues: Job queues
+  pub-sub: Publish and subscribe
+  streaming: Event streams
+  full-text-search: Full-text search
+  vector-search: Vector search
+  logs: Logs
+  files: Files and uploads
+  email: Email
+  sign-in: Sign-in
+  workflows: Workflows
+  scheduling: Scheduled jobs
+  inspecting: Looking into data

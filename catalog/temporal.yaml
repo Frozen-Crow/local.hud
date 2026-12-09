@@ -1,7 +1,10 @@
 # Temporal: the dev server from the Temporal CLI image, with its web UI.
 name: Temporal
-group: Services
 summary: One dev server for every project. Use a namespace per project.
+
+category: platform
+speaks: [grpc]
+for: [workflows, scheduling]
 
 # ---- What runs --------------------------------------------------------------
 

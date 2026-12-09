@@ -5,6 +5,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { catalog } from '../src/core/catalog.js';
 import { prepareHome } from '../src/core/plane.js';
 import { startServer } from '../src/server/index.js';
 
@@ -104,23 +105,29 @@ describe('the HUD server against a real plane', { skip: !enabled && 'set HUD_IT=
     const s = await state();
     assert.equal(s.docker.ok, true);
     assert.equal(s.plane.name, PLANE);
+    // Every instance of every tool file, in the catalog's order.
     assert.deepEqual(
       s.tools.map((t) => [t.id, t.state]),
-      ['mongo-8', 'mongo-7', 'mongo-6', 'postgres-16', 'redis-7', 'mail', 'temporal'].map((id) => [id, 'absent']),
+      catalog({ plane: PLANE, portOffset: OFFSET }).map((t) => [t.id, 'absent']),
     );
-    // What the page needs to draw one card per tool with a version selector.
-    assert.deepEqual(
-      s.tools.map((t) => [t.kind, t.title, t.version]),
-      [
-        ['mongo', 'MongoDB', '8'],
-        ['mongo', 'MongoDB', '7'],
-        ['mongo', 'MongoDB', '6'],
-        ['postgres', 'PostgreSQL', '16'],
-        ['redis', 'Redis', '7'],
-        ['mail', 'Mail catcher', null],
-        ['temporal', 'Temporal', null],
-      ],
-    );
+    // What the page needs to draw one card per tool with a version selector,
+    // a logo, and a place in the taxonomy.
+    const facts = (id) => {
+      const t = s.tools.find((found) => found.id === id);
+      return [t.kind, t.title, t.version, t.category, t.model, t.logo];
+    };
+    assert.deepEqual(facts('mongo-8'), ['mongo', 'MongoDB', '8', 'databases', 'document', '/api/catalog/logo/mongo.svg']);
+    assert.deepEqual(facts('postgres-16'), ['postgres', 'PostgreSQL', '16', 'databases', 'relational', '/api/catalog/logo/postgres.svg']);
+    assert.deepEqual(facts('temporal'), ['temporal', 'Temporal', null, 'platform', null, '/api/catalog/logo/temporal.svg']);
+    assert.deepEqual(s.taxonomy.categories.map((c) => c.key).slice(0, 2), ['databases', 'caches']);
+    assert.equal(s.repo.url, 'https://github.com/Frozen-Crow/local.hud');
+    assert.deepEqual(s.catalog, { syncedAt: null, problems: [], syncing: false });
+    const logo = await fetch(`http://127.0.0.1:${server.port}/api/catalog/logo/mongo.svg`);
+    assert.equal(logo.headers.get('content-type'), 'image/svg+xml');
+    assert.match(logo.headers.get('content-security-policy'), /default-src 'none'/);
+    assert.equal((await api('GET', '/api/docs')).body.pages[0].slug, 'overview');
+    assert.match((await api('GET', '/api/docs/add-a-tool')).body.markdown, /^# The catalog/);
+    assert.equal((await api('GET', '/api/docs/nope')).status, 400);
     const mongo = s.tools.find((t) => t.id === 'mongo-7');
     assert.equal(mongo.name, 'MongoDB 7');
     assert.equal(mongo.keepsData, true);

@@ -1,8 +1,12 @@
 # MongoDB: one mongod per major version, each a single-node replica set with
 # access control, so every project gets transactions and its own login.
 name: MongoDB
-group: Databases
 summary: A database and login per project, saved into the project folder.
+
+category: databases
+model: document
+speaks: [mongodb]
+for: [documents, transactions]
 
 # One instance per version, newest first. They can run side by side, and the
 # card has a selector for them.

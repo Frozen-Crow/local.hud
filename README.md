@@ -27,12 +27,18 @@ network.
 | `hud status` | Say whether it is running, and where |
 | `hud stop` | Stop the HUD. The tools keep running |
 | `hud serve` | Run it in this terminal instead of in the background |
+| `hud sync` | Bring the catalog of tools up to date from GitHub |
 
 ## The page
 
-Every tool has one card with its state, addresses, CPU, memory and uptime. A
-tool that comes in several versions has a version selector on its card: each
-version is its own instance, and they can run side by side.
+Every tool has one card with its logo, state, addresses, CPU, memory and
+uptime. A tool that comes in several versions has a version selector on its
+card: each version is its own instance, and they can run side by side.
+
+With many tools on one page, a toolbar finds the one you want: a search that
+knows names, protocols and uses (`redis` also finds Valkey, `sql` finds every
+SQL database), filters by category, state, data model, protocol and use, and
+a choice of what the cards are grouped by.
 
 - **Provision** starts a tool for the first time (and downloads its image if
   needed). **Stop** and **Start** keep its data.
@@ -47,21 +53,42 @@ version is its own instance, and they can run side by side.
 - If Docker is not running the page says so, and on macOS offers to start it.
 
 [`ui/SPEC.md`](ui/SPEC.md) is the full description: every button and when it
-is there, how the version selector decides what to show, and what each tab of
-the panel holds.
+is there, how the version selector decides what to show, how search and
+filters combine, and what each tab of the panel holds.
+
+The same documentation is in the page itself, under **Docs**, as it is in the
+copy you are running.
 
 ## The tools
 
 Each tool is one YAML file in [`catalog/`](catalog/README.md). Adding a tool
 or a version is a pull request with that one file.
 
-| Tool | Address | Projects get |
-| --- | --- | --- |
-| MongoDB 8, 7, 6 | `mongo-8.hud.localhost:27108`, `…:27107`, `…:27106` | A database and login each (see below) |
-| PostgreSQL 16 | `postgres-16.hud.localhost:54316` | One shared server and its login |
-| Redis 7 | `redis://redis-7.hud.localhost:6307/0` | A database number each, 0 to 63 |
-| Temporal | `temporal.hud.localhost:17233`, UI on `:18233` | A namespace each |
-| Mail catcher (smtp4dev) | SMTP `mail.hud.localhost:10025`, inbox on `:15080` | One inbox for everything |
+| | Tools |
+| --- | --- |
+| Databases | ClickHouse, MariaDB 12 to 10, MongoDB 8 to 6, MySQL 9 and 8, PostgreSQL 19 to 16 |
+| Caches | Memcached, Redis 8 and 7, Valkey 9 and 8 |
+| Search | Elasticsearch 9 and 8, Meilisearch, OpenSearch 3 and 2, Qdrant, Typesense |
+| Messaging | Kafka, NATS, RabbitMQ 4 and 3 |
+| Storage | S3 storage (RustFS) |
+| Platform services | Keycloak, a mail catcher (smtp4dev), Temporal |
+| Developer tools | Adminer |
+
+The page is the list that counts: it shows what the catalog you are running
+has. **Sync catalog** on the page, or `hud sync`, fetches the tools that were
+added on GitHub since, without reinstalling. A synced tool file cannot reach
+outside its container, and one that your copy is too old to read is skipped
+and reported.
+
+A tool's address is `<tool>-<version>.hud.localhost` and a port of its own:
+
+| Tool | Address |
+| --- | --- |
+| MongoDB 7 | `mongo-7.hud.localhost:27107` |
+| PostgreSQL 16 | `postgres-16.hud.localhost:54316` |
+| Redis 7 | `redis://redis-7.hud.localhost:6307/0` |
+| Temporal | `temporal.hud.localhost:17233`, its page on `:18233` |
+| Mail catcher | SMTP `mail.hud.localhost:10025`, inbox on `:15080` |
 
 Every address works unchanged from a container on the `hud` network and from an
 app run directly on this machine: the name resolves to the container inside
@@ -182,9 +209,11 @@ folder with `HUD_ADOPT=1 docker compose up`.
 
 ## How it is put together
 
-- **The catalog** is the folder of tool files. hud checks them when it starts
+- **The catalog** is the folder of tool files, with the taxonomy the page
+  groups and filters by, and a logo per tool. hud checks them when it starts
   and derives everything else from them: the plane's Compose file, the cards,
-  and the versions a project can ask for.
+  and the versions a project can ask for. A copy synced from GitHub is kept in
+  `~/.hud/catalog` and read on top of the one that shipped.
 - **The plane** is a Compose project named `hud`, written to
   `~/.hud/compose.yaml`, with one service per tool and version. A tool starts
   when it is provisioned from the HUD or asked for by a project, and then
@@ -231,5 +260,5 @@ hud
 
 A database per project for PostgreSQL (and namespaces for Temporal) through the
 same Compose service, named snapshots and restore from the page, database names
-that follow the git worktree, versions that are not whole numbers, buttons of a
-tool's own, and starting the HUD at login.
+that follow the git worktree, two releases of one major version side by side,
+buttons of a tool's own, and starting the HUD at login.

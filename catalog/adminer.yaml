@@ -1,0 +1,29 @@
+# Adminer: one page to look into the databases on the plane.
+name: Adminer
+summary: A page to browse and query the databases on the plane, signed in with their own logins.
+
+category: tools
+speaks: [http]
+for: [inspecting]
+
+# ---- What runs --------------------------------------------------------------
+
+image: adminer:6
+
+ports:
+  http: 18080
+
+service:
+  # The image's own command, on the plane's port.
+  command: ["php", "-S", "[::]:{{port}}", "-t", "/var/www/html"]
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}/"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# Nothing to add to a project: sign in with a database's server address and
+# login, exactly as its card shows them.
+connect:
+  - label: Adminer
+    value: "http://{{host}}:{{port}}"
+    link: true

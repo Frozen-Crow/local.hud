@@ -1,0 +1,66 @@
+# Keycloak: sign-in for apps, in development mode.
+name: Keycloak
+summary: Sign-in for your apps, in development mode. Give each project a realm.
+
+category: platform
+speaks: [oidc, saml, http]
+for: [sign-in]
+
+# Pinned to a release line: "26.8" is version 26.
+versions: ["26.8"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: keycloak/keycloak:{{tag}}
+
+# base + version: 18026
+ports:
+  http: 18000
+
+volumes:
+  data: /opt/keycloak/data
+
+# The password of the "hud" admin login is generated on first start (see command).
+password_file: /opt/keycloak/data/hud-admin-password
+
+service:
+  environment:
+    KC_HEALTH_ENABLED: "true"
+  entrypoint: ["bash", "-c"]
+  # Keycloak reads the first admin login from its environment and has no way
+  # to read it from a file, so it is put there for the server process only.
+  command:
+    - |
+      P=/opt/keycloak/data/hud-admin-password
+      [ -f $$P ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $$P; chmod 400 $$P; }
+      export KC_BOOTSTRAP_ADMIN_USERNAME=hud KC_BOOTSTRAP_ADMIN_PASSWORD="$$(cat $$P)"
+      exec /opt/keycloak/bin/kc.sh start-dev --http-port={{port}}
+  # Health is answered on Keycloak's management port, which stays inside the
+  # container. The image has no HTTP client, so the check speaks it through bash.
+  healthcheck:
+    test:
+      - CMD
+      - bash
+      - -c
+      - >-
+        exec 3<>/dev/tcp/127.0.0.1/9000 &&
+        printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+        grep -q '^HTTP/1.1 200' <&3
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Admin console
+    value: "http://{{host}}:{{port}}"
+    link: true
+  - label: Admin user
+    value: hud
+  - label: Admin password
+    value: "{{password}}"
+    secret: true
+
+usage:
+  intro: Create a realm and a client per project in the admin console, then point the app at the realm.
+  environment:
+    KEYCLOAK_URL: "http://{{host}}:{{port}}"
+    KEYCLOAK_REALM: my-project

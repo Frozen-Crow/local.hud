@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { SECRET, findTool } from '../core/catalog.js';
+import { SECRET, findTool, reloadCatalog } from '../core/catalog.js';
 import * as mongo from '../core/mongo.js';
 import { containerState, ensureInstance, planeCompose, withPlaneLock } from '../core/plane.js';
 import * as project from '../core/project.js';
+import { describeSync, syncCatalog as downloadCatalog } from '../core/sync.js';
 import { HudError, tail } from '../utils/errors.js';
 import { run } from '../utils/exec.js';
 import { humanSize } from '../utils/files.js';
@@ -17,7 +18,7 @@ import { withLock } from '../utils/lock.js';
  * job and returns it. Jobs report through the state stream.
  */
 
-/** @typedef {{ home: string, config: import('../core/plane.js').PlaneConfig, jobs: import('./jobs.js').Jobs }} Context */
+/** @typedef {{ home: string, config: import('../core/plane.js').PlaneConfig, jobs: import('./jobs.js').Jobs, reload?: () => void }} Context */
 
 /** A path as people write it: under the home folder it starts with ~. */
 function shown(path) {
@@ -64,12 +65,16 @@ const TOOL_ACTIONS = {
       return 'Running';
     },
   },
-  /** Remove the container. The volumes, and so the data, stay. */
+  /**
+   * Remove the container. The volumes the tool file names, and so the data,
+   * stay. `-v` takes only the nameless ones an image declares on its own, which
+   * nothing could ever find again.
+   */
   remove: {
     title: (t) => `Remove ${t.name}`,
     async run(ctx, t) {
       await withPlaneLock(ctx.home, () =>
-        compose(ctx, ['rm', '--stop', '--force', t.service], `remove ${t.service}`),
+        compose(ctx, ['rm', '--stop', '--force', '-v', t.service], `remove ${t.service}`),
       );
       return 'Removed. Its data is kept for the next start';
     },
@@ -79,7 +84,7 @@ const TOOL_ACTIONS = {
     title: (t) => `Delete ${t.name} and its data`,
     async run(ctx, t) {
       await withPlaneLock(ctx.home, async () => {
-        await compose(ctx, ['rm', '--stop', '--force', t.service], `remove ${t.service}`);
+        await compose(ctx, ['rm', '--stop', '--force', '-v', t.service], `remove ${t.service}`);
         for (const volume of t.volumes) {
           const name = `${ctx.config.plane}_${volume}`;
           const removed = await run('docker', ['volume', 'rm', name]);
@@ -134,6 +139,23 @@ export async function toolConnect(ctx, id) {
   return entries.map((entry) =>
     entry.secret ? { ...entry, value: entry.value.replace(SECRET, password) } : entry,
   );
+}
+
+/** Read the catalog from disk again: after a sync, or after `hud sync` in a terminal. */
+export function reloadTools(ctx) {
+  reloadCatalog();
+  ctx.reload?.();
+  return { ok: true };
+}
+
+/** Bring the catalog up to date from GitHub, and show the result at once. */
+export function syncCatalog(ctx) {
+  return ctx.jobs.start({ tool: 'catalog', action: 'sync', title: 'Sync the catalog' }, async (progress) => {
+    progress('Downloading the tool files from GitHub');
+    const result = await downloadCatalog(ctx.home);
+    reloadTools(ctx);
+    return describeSync(result).replace(/^./, (first) => first.toUpperCase());
+  });
 }
 
 /** Start Docker Desktop. Only macOS has one command for this. */

@@ -2,10 +2,16 @@
 
 Each YAML file in this folder is one tool the HUD can provision. A file says
 what runs (an image, its ports, its volumes) and what the HUD shows for it (its
-card, its addresses, how a project uses it).
+card, its addresses, how a project uses it, and where it sits among the other
+tools).
 
 Adding a tool, or a version of one, is a change to this folder only. There is
-no JavaScript or Vue to write.
+no JavaScript or Vue to write. Beside the tool files are
+[`taxonomy.yaml`](taxonomy.yaml), the words tools are grouped and filtered by,
+and one optional logo per tool.
+
+People get what is added here without reinstalling: **Sync catalog** on the
+page, or `hud sync` in a terminal, fetches this folder from GitHub.
 
 ## Add a tool
 
@@ -16,22 +22,32 @@ no JavaScript or Vue to write.
 2. Name it `<kind>.yaml`, in lowercase letters and digits. The name becomes the
    tool's id, its address (`<kind>.hud.localhost`) and its container
    (`hud-<kind>`), so it cannot be changed later without moving people's data.
-3. Fill in the [fields](#fields).
-4. Run `npm test`. It checks the file and says what to fix, by field.
-5. Try it. The HUD reads the catalog when it starts, so restart it
+3. Fill in the [fields](#fields), and place it in the [taxonomy](#taxonomy).
+4. Add its logo as `<kind>.svg` if it has one. See [Logos](#logos).
+5. Run `npm test`. It checks the file and says what to fix, by field.
+6. Try it. The HUD reads the catalog when it starts, so restart it
    (`hud stop && hud`) and provision the tool from its card. To keep your own
    plane out of it, use a second one: see "Development" in the
    [README](../README.md#development).
-6. Run `HUD_TOOLS=<kind> npm run test:catalog`. It starts the tool on a
+7. Run `HUD_TOOLS=<kind> npm run test:catalog`. It starts the tool on a
    throwaway plane and checks what the file promises: it becomes ready, every
    port answers, every web page opens. Needs Docker.
-7. Open a pull request with the one file.
+8. Open a pull request with the file, and the logo if there is one.
 
 ## Add a version
 
 Add it to `versions`, newest first, and run the same checks. The new version
 gets its own container, address, port and data, and an entry in the card's
 version selector. Nothing happens to the versions people already run.
+
+A version is written one of two ways:
+
+- **`"7"`**, when the image has a tag for the major version (`mongo:7`). The
+  image follows that tag.
+- **`"8.19.26"`**, when it has none, or to pin one release. This is still
+  version 8: its id is `elasticsearch-8` and its port is the base plus 8. The
+  image runs exactly what is written, as `{{tag}}`. Put it in quotes, or YAML
+  reads `26.10` as the number 26.1.
 
 Taking a version out of `versions` takes it off the page, but leaves its
 container and data on machines that had provisioned it. Say so in the pull
@@ -42,16 +58,20 @@ request.
 ```yaml
 # Redis: one shared server per major version.
 name: Redis
-group: Databases
 summary: One shared server with 64 numbered databases. Give each project its own number.
 
-versions: ["7"]
+category: caches
+model: key-value
+speaks: [redis]
+for: [caching, sessions, queues, pub-sub]
+
+versions: ["8", "7"]
 
 # ---- What runs ----
 image: redis:{{version}}-alpine
 
 ports:
-  redis: 6300          # 6307 for version 7
+  redis: 6300          # 6308 for version 8, 6307 for version 7
 
 volumes:
   data: /data
@@ -79,10 +99,13 @@ Where each one appears on the page is in [`ui/SPEC.md`](../ui/SPEC.md#where-a-to
 | Field | Needed | What it is |
 | --- | --- | --- |
 | `name` | yes | The tool's name, without a version. At most 40 characters. |
-| `group` | yes | The heading its card goes under: `Databases`, `Services`, or a new one. |
 | `summary` | yes | One line on what it is for. At most 100 characters. |
-| `versions` | no | Major versions as whole numbers, newest first: `["8", "7"]`. Each is its own instance. Leave it out for a tool that has one instance. |
-| `image` | yes | The image, with a tag. With `versions`, the tag must use `{{version}}`. |
+| `category` | yes | What part of a stack it is. One key from [the taxonomy](#taxonomy). |
+| `model` | no | The shape of what it stores or moves. One key from the taxonomy. Leave it out for a tool that holds no data of its own. |
+| `speaks` | yes | The protocols and APIs a client can use with it. One or more keys from the taxonomy. |
+| `for` | yes | What people reach for it to do. One or more keys from the taxonomy. |
+| `versions` | no | Major versions, newest first: `["8", "7"]`, or exact ones: `["8.19.26"]`. Each is its own instance. Leave it out for a tool that has one instance. |
+| `image` | yes | The image, with a tag. With `versions`, the tag must use `{{version}}` or `{{tag}}`. |
 | `ports` | yes | `name: number`, at least one. The first is the main one. See [Ports](#ports). |
 | `volumes` | no | `name: /path/in/container` for everything the tool has to keep. |
 | `password_file` | no | The path inside the container where the tool keeps the password it generated. See [Passwords](#passwords). |
@@ -99,7 +122,8 @@ each instance.
 | Placeholder | Becomes | Example |
 | --- | --- | --- |
 | `{{id}}` | The instance's id | `mongo-7` |
-| `{{version}}` | Its version. Only in a file with `versions` | `7` |
+| `{{version}}` | Its major version. Only in a file with `versions` | `7` |
+| `{{tag}}` | Its version as the file writes it. Only in a file with `versions` | `7`, or `8.19.26` |
 | `{{plane}}` | The plane, which is also the network's name | `hud` |
 | `{{container}}` | Its container | `hud-mongo-7` |
 | `{{host}}` | Its address, the same inside Docker and on the host | `mongo-7.hud.localhost` |
@@ -135,6 +159,19 @@ tool behaves the same:
 | `networks` | The plane's network, with `{{host}}` as the alias. |
 
 Putting one of those under `service` is refused.
+
+What `service` can set is a short list: `command`, `entrypoint`,
+`environment`, `healthcheck`, `hostname`, `init`, `shm_size`,
+`stop_grace_period`, `stop_signal`, `tmpfs`, `ulimits`, `user` and
+`working_dir`. Anything else is refused. A tool file can reach people through
+a catalog sync, so it must not be able to reach outside its container: there
+is no way to mount a folder of the host, run privileged, or join the host's
+network or processes.
+
+**Name everything the image keeps.** An image can declare folders as volumes
+on its own. One that is not under `volumes` becomes a nameless volume that
+"Remove, keep data" cannot keep. `npm run test:catalog` fails on it: list the
+folder under `volumes` to keep it, or under `service.tmpfs` to drop it.
 
 **Give it a `healthcheck`.** "Running" on the card means the check passes, and
 a project that asks for the tool waits for it. Without one, a tool counts as
@@ -193,6 +230,41 @@ here a `$` is a `$`. It has to join the plane's network by its placeholder:
 `networks: [default, {{plane}}]` on the service, and `{{plane}}` declared
 `external: true` under `networks`.
 
+## Taxonomy
+
+With many tools on one page, people find one by what it is, what it speaks and
+what it is for. [`taxonomy.yaml`](taxonomy.yaml) is the list of words for
+that, and a tool file picks from it:
+
+| Field | Answers | Picks | Example |
+| --- | --- | --- | --- |
+| `category` | What part of a stack is it? | one | `databases` |
+| `model` | What shape is the data it holds? | one, or none | `relational` |
+| `speaks` | What can a client talk to it with? | one or more | `[postgres, sql]` |
+| `for` | What do people use it for? | one or more | `[transactions, analytics]` |
+
+The page groups by any of these, filters by all of them together, and
+searches their names. Two tools that speak the same protocol can stand in for
+each other, which is the question `speaks` is there to answer.
+
+A word that is not in `taxonomy.yaml` is refused. To add one, add it there in
+the same pull request. The lists are kept short on purpose: a word earns its
+place when it answers a question someone asks, and every word has to be used
+by at least one tool.
+
+## Logos
+
+A tool's logo is `<kind>.svg` beside its file: `postgres.svg` for
+`postgres.yaml`. It is optional. A card without one shows the tool's initial.
+
+- A single mark, square, that reads at 28 pixels. The card puts it on a white
+  tile in both themes, so use the brand's colour as it is.
+- Take it from [Simple Icons](https://simpleicons.org) when the tool is
+  there: those are CC0. Set `fill` on the `<svg>` to the brand colour it
+  lists. Names and marks stay the trademarks of their owners.
+- Plain SVG: no scripts, no links, nothing loaded from elsewhere, under 48 KB.
+  The HUD only ever shows it as an image.
+
 ## Project databases
 
 `projects: mongo` tells hud it can create a database and login per project on
@@ -207,8 +279,8 @@ Databases tab. hud signs in to do that, so the file has to provide:
 
 ## Not supported yet
 
-- Versions that are not whole numbers, such as 8.4. The port is the base plus
-  the version.
+- Two versions with the same major number side by side, such as 8.0 and 8.4.
+  The id and the port come from the major number.
 - Buttons of a tool's own. Every tool has the same buttons, listed in
   [`ui/SPEC.md`](../ui/SPEC.md#buttons).
 - A database per project for anything but MongoDB.

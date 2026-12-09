@@ -24,6 +24,8 @@ export function useActions() {
 
   return {
     startDocker: () => ask(() => api.post('/api/docker/start')),
+    /** Bring the catalog up to date from GitHub. */
+    syncCatalog: () => ask(() => api.post('/api/catalog/sync')),
 
     /** action: start | stop | restart | remove | purge */
     runTool: (id, action) => ask(() => api.post(`${tool(id)}/${action}`)),

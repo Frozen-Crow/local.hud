@@ -1,16 +1,20 @@
 # Redis: one shared server per major version, with enough numbered databases
 # for every project to have its own.
 name: Redis
-group: Databases
 summary: One shared server with 64 numbered databases. Give each project its own number.
 
-versions: ["7"]
+category: caches
+model: key-value
+speaks: [redis]
+for: [caching, sessions, queues, pub-sub]
+
+versions: ["8", "7"]
 
 # ---- What runs --------------------------------------------------------------
 
 image: redis:{{version}}-alpine
 
-# base + version: 6307
+# base + version: 6308, 6307
 ports:
   redis: 6300
 

@@ -1,0 +1,38 @@
+# Valkey: the open fork of Redis. One shared server per major version.
+name: Valkey
+summary: One shared server with 64 numbered databases. Give each project its own number.
+
+category: caches
+model: key-value
+speaks: [redis]
+for: [caching, sessions, queues, pub-sub]
+
+versions: ["9", "8"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: valkey/valkey:{{version}}-alpine
+
+# base + version: 6409, 6408
+ports:
+  valkey: 6400
+
+volumes:
+  data: /data
+
+service:
+  command: ["valkey-server", "--port", "{{port}}", "--databases", "64", "--save", "60", "1"]
+  healthcheck:
+    test: ["CMD-SHELL", "valkey-cli -p {{port}} ping | grep -q PONG"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# Clients are Redis clients, so the address is written the way they expect it.
+connect:
+  - label: URL
+    value: "redis://{{host}}:{{port}}/0"
+
+usage:
+  intro: Any Redis client works. Give each project its own database number at the end of the URL (0 to 63).
+  environment:
+    REDIS_URL: "redis://{{host}}:{{port}}/0"

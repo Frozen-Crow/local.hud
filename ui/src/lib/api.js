@@ -39,6 +39,9 @@ export const api = {
   delete: (path) => request('DELETE', path),
 };
 
+/** The address of something the HUD server hands out as a file, such as a tool's logo. */
+export const fileUrl = (path) => BASE + path;
+
 /** The live stream of state. The browser reconnects it on its own. */
 export function openStateStream() {
   return new EventSource(`${BASE}/api/events`);

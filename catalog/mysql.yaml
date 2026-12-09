@@ -1,0 +1,62 @@
+# MySQL: one shared server per major version.
+name: MySQL
+summary: One shared server. Create a database per project with the root login.
+
+category: databases
+model: relational
+speaks: [mysql, sql]
+for: [transactions]
+
+versions: ["9", "8"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: mysql:{{version}}
+
+# base + version: 33009, 33008
+ports:
+  mysql: 33000
+
+volumes:
+  data: /var/lib/mysql
+  config: /hud
+
+# The root password is generated on first start (see command) and read from
+# this file when someone copies it.
+password_file: /hud/root-password
+
+service:
+  environment:
+    MYSQL_ROOT_PASSWORD_FILE: /hud/root-password
+  entrypoint: ["sh", "-c"]
+  command:
+    - |
+      [ -f /hud/root-password ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /hud/root-password; chmod 400 /hud/root-password; }
+      exec docker-entrypoint.sh mysqld --port={{port}}
+  # The server that runs while the image sets itself up does not listen on the
+  # port, so an answer here means setup is over. It needs no login: "ping"
+  # succeeds as soon as the server answers at all.
+  healthcheck:
+    test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -P {{port}} --silent"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Server
+    value: "{{host}}:{{port}}"
+  - label: Root password
+    value: "{{password}}"
+    secret: true
+  - label: URL
+    value: "mysql://root:{{password}}@{{host}}:{{port}}"
+    secret: true
+
+usage:
+  intro: >-
+    Copy the root password above into the project environment. WordPress reads
+    the same three values as WORDPRESS_DB_HOST, WORDPRESS_DB_USER and
+    WORDPRESS_DB_PASSWORD.
+  environment:
+    DB_HOST: "{{host}}:{{port}}"
+    DB_USER: root
+    DB_PASSWORD: "${DB_PASSWORD}"

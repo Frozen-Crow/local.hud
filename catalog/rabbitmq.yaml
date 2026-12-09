@@ -1,0 +1,65 @@
+# RabbitMQ: one shared broker per major version, with its management page.
+name: RabbitMQ
+summary: One shared broker with a management page. Give each project a virtual host.
+
+category: messaging
+model: queue
+speaks: [amqp]
+for: [queues, pub-sub]
+
+versions: ["4", "3"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: rabbitmq:{{version}}-management-alpine
+
+# base + version: 5604 and 15604, 5603 and 15603
+ports:
+  amqp: 5600
+  ui: 15600
+
+volumes:
+  data: /var/lib/rabbitmq
+
+# The password of the "hud" login is generated on first start (see command).
+password_file: /var/lib/rabbitmq/hud-password
+
+service:
+  # RabbitMQ names its data after the host, so the name must not change when
+  # the container is replaced.
+  hostname: "{{id}}"
+  entrypoint: ["sh", "-c"]
+  # Ports and the first login are part of RabbitMQ's own configuration, so
+  # they are written there before the image's entrypoint takes over.
+  command:
+    - |
+      P=/var/lib/rabbitmq/hud-password
+      [ -f $$P ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $$P; chmod 400 $$P; }
+      C=/etc/rabbitmq/conf.d/90-hud.conf
+      printf 'listeners.tcp.default = {{port}}\nmanagement.tcp.port = {{ports.ui}}\ndefault_user = hud\ndefault_pass = %s\n' "$$(cat $$P)" > $$C
+      chown rabbitmq:rabbitmq $$P $$C && chmod 600 $$C
+      exec docker-entrypoint.sh rabbitmq-server
+  healthcheck:
+    test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_port_connectivity"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# The page a person opens comes first. The AMQP address is for programs: a
+# browser pointed at it only shows an error.
+connect:
+  - label: Management
+    value: "http://{{host}}:{{ports.ui}}"
+    link: true
+  - label: AMQP, for apps
+    value: "{{host}}:{{port}}"
+  - label: Password for hud
+    value: "{{password}}"
+    secret: true
+  - label: URL
+    value: "amqp://hud:{{password}}@{{host}}:{{port}}"
+    secret: true
+
+usage:
+  intro: Copy the URL above (it carries the password) into the project environment. Give each project its own virtual host.
+  environment:
+    AMQP_URL: "${AMQP_URL}"

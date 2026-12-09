@@ -6,12 +6,17 @@ import { test } from 'node:test';
 import { parse } from 'yaml';
 import {
   CATALOG_DIR,
+  FACETS,
   FIELDS,
   PLACEHOLDERS,
+  SERVICE_KEYS,
   catalog,
   checkDefinition,
+  checkTaxonomy,
   findVersion,
   loadCatalog,
+  loadTaxonomy,
+  logoFile,
   renderCompose,
   resolveVersion,
   versionsOf,
@@ -25,8 +30,10 @@ const lab = checkConfig({ plane: 'hudlab', portOffset: 900 });
 /** The smallest file that is a tool. */
 const minimal = () => ({
   name: 'Demo',
-  group: 'Services',
   summary: 'A tool that exists for the tests.',
+  category: 'platform',
+  speaks: ['http'],
+  for: ['inspecting'],
   image: 'demo:1',
   ports: { main: 20000 },
   connect: [{ label: 'Address', value: '{{host}}:{{port}}' }],
@@ -52,11 +59,13 @@ const full = () => ({
   usage: { intro: 'Set the address.', environment: { DEMO_URL: 'demo://{{host}}:{{port}}' } },
 });
 
-/** A folder of tool files, for the rules that are about more than one file. */
+const TAXONOMY = readFileSync(join(CATALOG_DIR, 'taxonomy.yaml'), 'utf8');
+
+/** A folder of tool files with the shipped taxonomy, for the rules that are about more than one file. */
 function withCatalog(files, run) {
   const dir = mkdtempSync(join(tmpdir(), 'hud-catalog-'));
   try {
-    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    for (const [name, text] of Object.entries({ 'taxonomy.yaml': TAXONOMY, ...files })) writeFileSync(join(dir, name), text);
     return run(dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -70,13 +79,35 @@ const yamlOf = (definition) => JSON.stringify(definition); // JSON is YAML
 // ---------------------------------------------------------------------------
 
 test('every file in catalog/ is a tool hud accepts', () => {
-  const files = readdirSync(CATALOG_DIR).filter((name) => name.endsWith('.yaml'));
+  const files = readdirSync(CATALOG_DIR).filter((name) => name.endsWith('.yaml') && name !== 'taxonomy.yaml');
   assert.equal(loadCatalog().length, files.length);
-  assert.deepEqual(
-    loadCatalog().map((tool) => tool.kind),
-    ['mongo', 'postgres', 'redis', 'mail', 'temporal'],
-    'databases first, then by name',
-  );
+  // In the order of the taxonomy's categories, and by name inside one.
+  const order = loadTaxonomy().categories.map((category) => category.key);
+  const listed = loadCatalog().map((tool) => [order.indexOf(tool.category), tool.name]);
+  assert.deepEqual(listed, [...listed].sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1])));
+});
+
+test('every word of the taxonomy is used by some tool, so the filters have no dead ends', () => {
+  const taxonomy = loadTaxonomy();
+  const tools = loadCatalog();
+  for (const [list, field] of Object.entries(FACETS)) {
+    const used = new Set(tools.flatMap((tool) => tool[field] ?? []));
+    for (const { key } of taxonomy[list]) assert.ok(used.has(key), `"${key}" in ${list} is used by a tool`);
+  }
+});
+
+test('a logo is an SVG image of a sensible size, and belongs to a tool', () => {
+  const kinds = loadCatalog().map((tool) => tool.kind);
+  for (const name of readdirSync(CATALOG_DIR).filter((file) => file.endsWith('.svg'))) {
+    const kind = name.slice(0, -'.svg'.length);
+    assert.ok(kinds.includes(kind), `${name} has a tool file beside it`);
+    const svg = readFileSync(join(CATALOG_DIR, name), 'utf8');
+    assert.match(svg, /^<svg[\s>]/, name);
+    assert.ok(!/<script|\son\w+=|href=/i.test(svg), `${name} is a picture and nothing else`);
+    assert.ok(svg.length < 48 * 1024, `${name} is small`);
+    assert.equal(logoFile(kind), join(CATALOG_DIR, name));
+  }
+  assert.equal(logoFile('nope'), null);
 });
 
 test('an example of how a project uses a tool is a compose file that joins the plane', () => {
@@ -121,19 +152,29 @@ test('a problem in a tool file is reported with the file name and what to do', (
     return definition;
   };
   const refusals = [
-    [(d) => (d.colour = 'teal'), /unknown field "colour"\. The fields are: name, group/],
+    [(d) => (d.colour = 'teal'), /unknown field "colour"\. The fields are: name, summary, category/],
     [(d) => delete d.name, /"name" is required/],
     [(d) => (d.name = 'x'.repeat(41)), /"name" is required.*at most 40/],
-    [(d) => delete d.group, /"group" is required/],
+    [(d) => delete d.category, /"category" is required: one of databases, caches/],
+    [(d) => (d.category = 'gadgets'), /"category" has "gadgets", which is not in catalog\/taxonomy\.yaml\. Use one of: databases/],
+    [(d) => (d.group = 'Services'), /unknown field "group"/],
+    [(d) => (d.model = 'graph'), /"model" has "graph", which is not in catalog\/taxonomy\.yaml/],
+    [(d) => delete d.speaks, /"speaks" is required: a list with at least one of sql, postgres/],
+    [(d) => (d.speaks = 'http'), /"speaks" is required: a list/],
+    [(d) => (d.speaks = ['http', 'telepathy']), /"speaks" has "telepathy"/],
+    [(d) => (d.for = []), /"for" is required: a list/],
+    [(d) => (d.for = ['caching', 'caching']), /"for" lists a value twice/],
     [(d) => (d.summary = 'x'.repeat(101)), /"summary" is required.*at most 100/],
 
     [(d) => (d.versions = '3'), /"versions" must be a list/],
     [(d) => (d.versions = []), /"versions" must be a list/],
-    [(d) => (d.versions = ['3.1']), /major versions: whole numbers/],
-    [(d) => (d.versions = ['latest']), /major versions: whole numbers/],
-    [(d) => (d.versions = ['3', 3]), /lists a version twice/],
+    [(d) => (d.versions = ['latest']), /major versions such as "16", or exact ones such as "8\.19\.26"/],
+    [(d) => (d.versions = ['v3']), /major versions such as "16"/],
+    [(d) => (d.versions = ['3', 3]), /lists a major version twice/],
+    [(d) => (d.versions = ['3.1', '3.2']), /lists a major version twice/],
+    [(d) => (d.versions = [26.1]), /put exact versions in quotes/],
     [(d) => (d.image = 'demo'), /"image" is required and must carry a tag/],
-    [(d) => (d.image = 'demo:3'), /"image" must contain \{\{version\}\}/],
+    [(d) => (d.image = 'demo:3'), /"image" must contain \{\{version\}\} or \{\{tag\}\}/],
 
     [(d) => delete d.ports, /"ports" is required/],
     [(d) => (d.ports = {}), /"ports" is required/],
@@ -149,6 +190,13 @@ test('a problem in a tool file is reported with the file name and what to do', (
     [(d) => (d.service.image = 'other:1'), /remove "image" from "service"/],
     [(d) => (d.service.ports = ['80:80']), /remove "ports" from "service"/],
     [(d) => (d.service.container_name = 'mine'), /remove "container_name" from "service"/],
+    // A tool file cannot reach outside its container.
+    [(d) => (d.service.privileged = true), /"service" cannot set "privileged"\. It can set: command, entrypoint/],
+    [(d) => (d.service.network_mode = 'host'), /"service" cannot set "network_mode"/],
+    [(d) => (d.service.pid = 'host'), /"service" cannot set "pid"/],
+    [(d) => (d.service.cap_add = ['SYS_ADMIN']), /"service" cannot set "cap_add"/],
+    [(d) => (d.service.volumes_from = ['other']), /"service" cannot set "volumes_from"/],
+    [(d) => (d.service.devices = ['/dev/sda']), /"service" cannot set "devices"/],
     [(d) => (d.service.environment.DEMO_PASSWORD = 'hunter2'), /"DEMO_PASSWORD" would put a password in this file/],
     [(d) => (d.service.environment.API_KEY = 'abc'), /"API_KEY" would put a password in this file/],
 
@@ -227,18 +275,54 @@ test('a folder of tool files is checked as a whole', () => {
   );
 });
 
-test('tools are listed under their headings: Databases, Services, then any other heading, each by name', () => {
-  const tool = (name, group, port) => yamlOf({ ...minimal(), name, group, ports: { main: port } });
+test('tools are listed in the order of the taxonomy\'s categories, and by name inside one', () => {
+  const tool = (name, category, port) => yamlOf({ ...minimal(), name, category, ports: { main: port } });
   withCatalog(
     {
-      'a.yaml': tool('Zebra', 'Services', 20001),
-      'b.yaml': tool('Queue', 'Messaging', 20002),
-      'c.yaml': tool('Yak', 'Databases', 20003),
-      'd.yaml': tool('Alpaca', 'Services', 20004),
-      'e.yaml': tool('Ant', 'Databases', 20005),
+      'a.yaml': tool('Zebra', 'platform', 20001),
+      'b.yaml': tool('Queue', 'messaging', 20002),
+      'c.yaml': tool('Yak', 'databases', 20003),
+      'd.yaml': tool('Alpaca', 'platform', 20004),
+      'e.yaml': tool('Ant', 'databases', 20005),
     },
-    (dir) => assert.deepEqual(loadCatalog(dir).map((t) => t.name), ['Ant', 'Yak', 'Alpaca', 'Zebra', 'Queue']),
+    (dir) => assert.deepEqual(loadCatalog(dir).map((t) => t.name), ['Ant', 'Yak', 'Queue', 'Alpaca', 'Zebra']),
   );
+});
+
+test('the taxonomy is a checked file too, and a folder needs one', () => {
+  const good = { categories: { tools: { name: 'Tools', about: 'Things.' } }, models: { object: 'Object' }, speaks: { http: 'HTTP' }, for: { files: 'Files' } };
+  assert.deepEqual(checkTaxonomy(good).categories, [{ key: 'tools', name: 'Tools', about: 'Things.' }]);
+  assert.deepEqual(checkTaxonomy(good).speaks, [{ key: 'http', name: 'HTTP' }]);
+  const refusals = [
+    [{ ...good, colours: {} }, /unknown list "colours"\. The lists are: categories, models, speaks, for/],
+    [{ ...good, speaks: {} }, /"speaks" must list at least one/],
+    [{ ...good, speaks: { 'HTTP API': 'HTTP' } }, /Keys are lowercase letters, digits and hyphens/],
+    [{ ...good, for: { files: '' } }, /"for\.files" needs the name the page shows/],
+    [{ ...good, categories: { tools: 'Tools' } }, /category "tools" needs a "name" and an "about"/],
+  ];
+  for (const [raw, message] of refusals) {
+    assert.throws(() => checkTaxonomy(raw), (err) => err instanceof HudError && err.message.startsWith('catalog/taxonomy.yaml: ') && message.test(err.message), String(message));
+  }
+  // A tool file is checked against the taxonomy it is given.
+  assert.throws(() => checkDefinition('demo', minimal(), checkTaxonomy(good)), /"category" has "platform", which is not in catalog\/taxonomy\.yaml\. Use one of: tools/);
+  const dir = mkdtempSync(join(tmpdir(), 'hud-catalog-'));
+  try {
+    writeFileSync(join(dir, 'demo.yaml'), yamlOf(minimal()));
+    assert.throws(() => loadCatalog(dir), /catalog\/taxonomy\.yaml: not readable/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a version can pin the exact image, and is still named after its major version', () => {
+  const pinned = { ...minimal(), versions: ['9.5.7', '8'], image: 'demo:{{tag}}', service: { command: ['demo', '--is', '{{version}}', '--exactly', '{{tag}}'] } };
+  withCatalog({ 'demo.yaml': yamlOf(pinned) }, (dir) => {
+    const [nine, eight] = catalog(real, dir);
+    assert.deepEqual([nine.id, nine.version, nine.tag, nine.image, nine.port], ['demo-9', '9', '9.5.7', 'demo:9.5.7', 20009]);
+    assert.deepEqual([eight.id, eight.version, eight.tag, eight.image, eight.port], ['demo-8', '8', '8', 'demo:8', 20008]);
+    assert.deepEqual(nine.compose.command, ['demo', '--is', '9', '--exactly', '9.5.7']);
+  });
+  assert.throws(() => checkDefinition('demo', { ...minimal(), image: 'demo:{{tag}}' }), /unknown placeholder \{\{tag\}\}/);
 });
 
 // ---------------------------------------------------------------------------
@@ -265,6 +349,11 @@ test('a tool with versions is one instance per version, each on its own ports; w
     assert.deepEqual(
       { id: plain.id, title: plain.title, name: plain.name, version: plain.version, port: plain.port },
       { id: 'plain', title: 'Plain', name: 'Plain', version: null, port: 30900 },
+    );
+    // Where it sits in the taxonomy, and where it came from, go with every instance.
+    assert.deepEqual(
+      [three.category, three.model, three.speaks, three.for, three.logo, three.source],
+      ['platform', null, ['http'], ['inspecting'], false, 'built-in'],
     );
     assert.deepEqual(plain.volumes, []);
     assert.equal(plain.usage, null);
@@ -390,5 +479,7 @@ test('catalog/README.md describes every field and placeholder, and nothing that 
     return [...section.matchAll(/^\| `([^`]+)` \|/gm)].map((match) => match[1]);
   };
   assert.deepEqual(column('Fields'), FIELDS, 'in the order the fields are written in a file');
+  // What a tool file may set on its service is listed word for word.
+  for (const key of SERVICE_KEYS) assert.ok(readme.includes(`\`${key}\``), `catalog/README.md names "${key}"`);
   assert.deepEqual(column('Placeholders').sort(), [...PLACEHOLDERS.map((name) => `{{${name}}}`), '{{ports.<name>}}'].sort());
 });

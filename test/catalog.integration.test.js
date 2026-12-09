@@ -100,6 +100,17 @@ describe('every tool in the catalog, on a real plane', { skip: !enabled && 'set 
 
         const volumes = sh('docker', ['volume', 'ls', '-q']).stdout.split('\n');
         for (const volume of tool.volumes) assert.ok(volumes.includes(`${PLANE}_${volume}`), `volume ${volume} exists`);
+
+        // Whatever the image keeps has a name, so "Remove, keep data" keeps it
+        // and nothing is left behind that no one can find again.
+        const nameless = container.Mounts.filter(
+          (mount) => mount.Type === 'volume' && !tool.volumes.includes(mount.Name.replace(`${PLANE}_`, '')),
+        ).map((mount) => mount.Destination);
+        assert.deepEqual(
+          nameless,
+          [],
+          `the image keeps data in ${nameless.join(', ')}. List it under "volumes" to keep it, or under "service.tmpfs" to drop it`,
+        );
       } finally {
         // Make room for the next tool, whatever happened to this one.
         planeCompose('rm', '--stop', '--force', '-v', tool.service);

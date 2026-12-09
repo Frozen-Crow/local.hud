@@ -1,0 +1,42 @@
+# NATS: one shared server with JetStream, so messages can be kept.
+name: NATS
+summary: One shared server with JetStream. Give each project a subject prefix.
+
+category: messaging
+model: log
+speaks: [nats]
+for: [pub-sub, streaming, queues]
+
+versions: ["2"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: nats:{{version}}-alpine
+
+# base + version: 4202, 8202
+ports:
+  client: 4200
+  monitor: 8200
+
+volumes:
+  data: /data
+
+service:
+  command: ["nats-server", "--port", "{{port}}", "--http_port", "{{ports.monitor}}", "--jetstream", "--store_dir", "/data"]
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{ports.monitor}}/healthz"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# The page a person opens comes first. The NATS address is for programs.
+connect:
+  - label: Monitoring
+    value: "http://{{host}}:{{ports.monitor}}"
+    link: true
+  - label: NATS, for apps
+    value: "nats://{{host}}:{{port}}"
+
+usage:
+  intro: It needs no login. Give each project its own subject prefix so their messages stay apart.
+  environment:
+    NATS_URL: "nats://{{host}}:{{port}}"

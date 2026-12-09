@@ -1,0 +1,42 @@
+# Meilisearch: one shared search engine, in development mode.
+name: Meilisearch
+summary: One shared search engine with a preview page. Give each project an index prefix.
+
+category: search
+model: search-index
+speaks: [http]
+for: [full-text-search, vector-search]
+
+versions: ["1"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: getmeili/meilisearch:v{{version}}
+
+# base + version: 17701
+ports:
+  http: 17700
+
+volumes:
+  data: /meili_data
+
+service:
+  environment:
+    MEILI_HTTP_ADDR: "0.0.0.0:{{port}}"
+    # Development mode: no key is needed, and the preview page is on.
+    MEILI_ENV: development
+    MEILI_NO_ANALYTICS: "true"
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/health"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Search preview
+    value: "http://{{host}}:{{port}}"
+    link: true
+
+usage:
+  intro: It needs no key. Give each project its own index prefix so their indexes stay apart.
+  environment:
+    MEILISEARCH_HOST: "http://{{host}}:{{port}}"

@@ -1,0 +1,55 @@
+# Qdrant: one shared vector database, with its dashboard.
+name: Qdrant
+summary: One shared vector database with a dashboard. Give each project a collection prefix.
+
+category: search
+model: vector
+speaks: [http, grpc]
+for: [vector-search]
+
+versions: ["1"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: qdrant/qdrant:v{{version}}
+
+# base + version: 16331, 16341
+ports:
+  http: 16330
+  grpc: 16340
+
+volumes:
+  data: /qdrant/storage
+  snapshots: /qdrant/snapshots
+
+service:
+  environment:
+    QDRANT__SERVICE__HTTP_PORT: "{{port}}"
+    QDRANT__SERVICE__GRPC_PORT: "{{ports.grpc}}"
+  # The image has no HTTP client, so the check speaks HTTP through bash.
+  healthcheck:
+    test:
+      - CMD
+      - bash
+      - -c
+      - >-
+        exec 3<>/dev/tcp/127.0.0.1/{{port}} &&
+        printf 'GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+        grep -q '^HTTP/1.1 200' <&3
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# The page a person opens comes first. The other addresses are for programs.
+connect:
+  - label: Dashboard
+    value: "http://{{host}}:{{port}}/dashboard"
+    link: true
+  - label: REST, for apps
+    value: "http://{{host}}:{{port}}"
+  - label: gRPC, for apps
+    value: "{{host}}:{{ports.grpc}}"
+
+usage:
+  intro: It needs no key. Give each project its own collection prefix so their collections stay apart.
+  environment:
+    QDRANT_URL: "http://{{host}}:{{port}}"

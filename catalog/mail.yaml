@@ -1,7 +1,10 @@
 # Mail catcher: smtp4dev. Accepts every message and delivers none.
 name: Mail catcher
-group: Services
 summary: smtp4dev. Catches everything your apps send and shows it in one inbox.
+
+category: platform
+speaks: [smtp]
+for: [email]
 
 # ---- What runs --------------------------------------------------------------
 

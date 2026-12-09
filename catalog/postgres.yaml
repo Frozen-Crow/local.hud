@@ -1,15 +1,19 @@
 # PostgreSQL: one shared server per major version.
 name: PostgreSQL
-group: Databases
-summary: One shared server. Create a database per project with the login below.
+summary: One shared server. Create a database per project with its hud login.
 
-versions: ["16"]
+category: databases
+model: relational
+speaks: [postgres, sql]
+for: [transactions, analytics]
+
+versions: ["19", "18", "17", "16"]
 
 # ---- What runs --------------------------------------------------------------
 
 image: postgres:{{version}}-alpine
 
-# base + version: 54316
+# base + version: 54319 down to 54316
 ports:
   postgres: 54300
 
@@ -25,6 +29,12 @@ service:
   environment:
     POSTGRES_USER: hud
     POSTGRES_PASSWORD_FILE: /hud/root-password
+    # From 18 on the image keeps its data one folder up and refuses the old
+    # place unless it is named here. Naming it keeps one layout for every
+    # version, and the tmpfs covers the folder the newer images declare.
+    PGDATA: /var/lib/postgresql/data
+  tmpfs:
+    - /var/lib/postgresql
   entrypoint: ["sh", "-c"]
   command:
     - |

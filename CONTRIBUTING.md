@@ -1,10 +1,12 @@
 # Contributing
 
-Most changes are one of three kinds, and each has one place to start.
+Most changes are one of a few kinds, and each has one place to start.
 
 | You want to | Change | Read first |
 | --- | --- | --- |
-| Add a tool, or a version of one | One YAML file in `catalog/`. No code. | [`catalog/README.md`](catalog/README.md) |
+| Add a tool, or a version of one | One YAML file in `catalog/`, and its logo. No code. | [`catalog/README.md`](catalog/README.md) |
+| Add a word people can filter by | `catalog/taxonomy.yaml`, with a tool that uses it | [`catalog/README.md`](catalog/README.md#taxonomy) |
+| Change the documentation | The Markdown file itself. The page shows the same files under **Docs** | The file |
 | Change what the page shows or what a button does | `ui/src`, and the spec with it | [`ui/SPEC.md`](ui/SPEC.md) |
 | Change how tools are run, or the Compose provider | `src/` | "How it is put together" in the [README](README.md) |
 
@@ -50,6 +52,9 @@ afterwards. They are safe to run while your own plane is in use.
   `catalog/`, the format is missing something: change the format, and its
   description in `catalog/README.md`, rather than adding a special case for one
   tool.
+- **A tool file stays inside its container.** People receive tool files
+  through a catalog sync. What a file may set is a fixed list, and widening it
+  is a change to review with that in mind.
 
 ## Pull requests
 

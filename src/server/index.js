@@ -2,7 +2,9 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { useSyncedCatalog } from '../core/catalog.js';
 import { hudHome, prepareHome } from '../core/plane.js';
+import { syncedDir } from '../core/sync.js';
 import { HudError, tail } from '../utils/errors.js';
 import { writeFileAtomic } from '../utils/files.js';
 import { createHudServer } from './http.js';
@@ -44,10 +46,12 @@ export const hudUrl = (port) => `http://hud.localhost:${port}`;
  * @returns {Promise<{ url: string, port: number, close: () => Promise<void> }>}
  */
 export async function startServer({ home = hudHome(), port = wantedPort(), uiDir = UI_DIR } = {}) {
+  // From here on this process reads the catalog with this plane's synced copy on top.
+  useSyncedCatalog(syncedDir(home));
   const { config } = await prepareHome(home);
   const jobs = new Jobs();
-  const ctx = { home, config, jobs };
   const monitor = new Monitor({ home, config, version: version(), jobs });
+  const ctx = { home, config, jobs, reload: () => monitor.reload() };
   const server = createHudServer({ ctx, monitor, uiDir, version: version() });
   const actual = await server.listen(port);
   // One look at Docker now, page or no page: it sets the machine up (the

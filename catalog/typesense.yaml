@@ -1,0 +1,62 @@
+# Typesense: one shared search engine.
+name: Typesense
+summary: One shared search engine. Give each project a collection prefix.
+
+category: search
+model: search-index
+speaks: [http]
+for: [full-text-search, vector-search]
+
+# Typesense numbers its releases 29.0, 30.2 and so on: "30.2" is version 30.
+versions: ["30.2"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: typesense/typesense:{{tag}}
+
+# base + version: 18130
+ports:
+  http: 18100
+
+volumes:
+  data: /data
+
+# Typesense wants an API key before it starts. It is generated on first start
+# (see command) and read from this file when someone copies it.
+password_file: /data/hud-api-key
+
+service:
+  entrypoint: ["sh", "-c"]
+  command:
+    - |
+      K=/data/hud-api-key
+      [ -f $$K ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $$K; chmod 400 $$K; }
+      export TYPESENSE_API_KEY="$$(cat $$K)"
+      exec /opt/typesense-server --data-dir /data --api-port {{port}} --enable-cors
+  # The image has no HTTP client, so the check speaks HTTP through bash.
+  healthcheck:
+    test:
+      - CMD
+      - bash
+      - -c
+      - >-
+        exec 3<>/dev/tcp/127.0.0.1/{{port}} &&
+        printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+        grep -q '^HTTP/1.1 200' <&3
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Server
+    value: "http://{{host}}:{{port}}"
+  - label: API key
+    value: "{{password}}"
+    secret: true
+
+usage:
+  intro: Copy the API key above into the project environment. Give each project its own collection prefix.
+  environment:
+    TYPESENSE_HOST: "{{host}}"
+    TYPESENSE_PORT: "{{port}}"
+    TYPESENSE_PROTOCOL: http
+    TYPESENSE_API_KEY: "${TYPESENSE_API_KEY}"

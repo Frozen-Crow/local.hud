@@ -1,0 +1,66 @@
+# ClickHouse: one shared server per release line, for analytics.
+name: ClickHouse
+summary: One shared server for analytics. Create a database per project with its hud login.
+
+category: databases
+model: columnar
+speaks: [clickhouse, http, sql]
+for: [analytics, logs]
+
+# Pinned to a long-term release: "26.8" is version 26.
+versions: ["26.8"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: clickhouse/clickhouse-server:{{tag}}
+
+# base + version: 28126, 29026
+ports:
+  http: 28100
+  native: 29000
+
+volumes:
+  data: /var/lib/clickhouse
+  config: /hud
+
+# The password of the "hud" login is generated on first start (see command).
+password_file: /hud/password
+
+service:
+  environment:
+    CLICKHOUSE_USER: hud
+    CLICKHOUSE_PASSWORD_FILE: /hud/password
+    # Let that login create databases and other logins.
+    CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+  entrypoint: ["bash", "-c"]
+  # The ports are part of the server's own configuration, so they are written
+  # there before the image's entrypoint takes over.
+  command:
+    - |
+      [ -f /hud/password ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /hud/password; chmod 400 /hud/password; }
+      printf '<clickhouse><http_port>{{port}}</http_port><tcp_port>{{ports.native}}</tcp_port></clickhouse>\n' > /etc/clickhouse-server/config.d/hud-ports.xml
+      exec /entrypoint.sh
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:{{port}}/ping"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# The page a person opens comes first. The other addresses are for programs.
+connect:
+  - label: Play, a page for queries
+    value: "http://{{host}}:{{port}}/play"
+    link: true
+  - label: HTTP, for apps
+    value: "http://{{host}}:{{port}}"
+  - label: Native, for clickhouse-client
+    value: "{{host}}:{{ports.native}}"
+  - label: Password for hud
+    value: "{{password}}"
+    secret: true
+
+usage:
+  intro: Copy the password above into the project environment, and create a database per project.
+  environment:
+    CLICKHOUSE_URL: "http://{{host}}:{{port}}"
+    CLICKHOUSE_USER: hud
+    CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD}"

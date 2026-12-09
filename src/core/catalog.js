@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
@@ -16,8 +16,17 @@ import { isEnvName } from '../utils/names.js';
  * A file describes both what runs and what the HUD shows for it. How each
  * field appears on the page is in ui/SPEC.md.
  *
- * A tool with versions gives one instance per version (mongo-8, mongo-7…),
- * which can run side by side. A tool without gives a single instance.
+ * Beside the tool files sit `taxonomy.yaml`, the words tools are grouped and
+ * filtered by, and an optional `<kind>.svg` logo per tool.
+ *
+ * The catalog that ships with hud can be overlaid by a newer copy synced from
+ * GitHub (see sync.js). A synced file wins over the built-in one of the same
+ * name; one that this hud cannot read is skipped and reported, never fatal.
+ *
+ * A tool with versions gives one instance per major version (mongo-8,
+ * mongo-7…), which can run side by side. A tool without gives a single
+ * instance. A version can be pinned: "8.19.26" is version 8, and the image
+ * that runs is exactly 8.19.26.
  *
  * What hud guarantees for every instance, whatever its file says:
  * - One name, `<id>.<plane>.localhost`, which resolves to the container inside
@@ -35,9 +44,15 @@ import { isEnvName } from '../utils/names.js';
  * @property {string} kind               the catalog file it comes from, e.g. mongo
  * @property {string} title              e.g. MongoDB
  * @property {string} name               e.g. MongoDB 7
- * @property {string | null} version     e.g. "7", or null for a tool without versions
- * @property {string} group              heading it is listed under
+ * @property {string | null} version     its major version, e.g. "7", or null for a tool without versions
+ * @property {string | null} tag         the version as the file writes it, e.g. "7" or "8.19.26"
  * @property {string} summary            what it is for, one line
+ * @property {string} category           key in the taxonomy, e.g. databases
+ * @property {string | null} model       key in the taxonomy, e.g. relational
+ * @property {string[]} speaks           keys in the taxonomy, e.g. ["postgres", "sql"]
+ * @property {string[]} for              keys in the taxonomy, e.g. ["transactions"]
+ * @property {boolean} logo              true when the catalog has a logo for it
+ * @property {'built-in' | 'synced'} source  which copy of its file is in use
  * @property {string} image
  * @property {string} service
  * @property {string} container          e.g. hud-mongo-7
@@ -61,14 +76,14 @@ export const SECRET = '********';
 /** The engines hud can give each project its own database on (`projects:` in a file). */
 export const PROJECT_ENGINES = ['mongo'];
 
-/** Headings come in this order; any other heading follows, alphabetically. */
-const GROUP_ORDER = ['Databases', 'Services'];
-
 /** Every field a tool file can have. catalog/README.md documents each one. */
 export const FIELDS = [
   'name',
-  'group',
   'summary',
+  'category',
+  'model',
+  'speaks',
+  'for',
   'versions',
   'image',
   'ports',
@@ -80,11 +95,36 @@ export const FIELDS = [
   'usage',
 ];
 
+/** The lists in taxonomy.yaml, and the tool-file field that picks from each. */
+export const FACETS = { categories: 'category', models: 'model', speaks: 'speaks', for: 'for' };
+
 /** What can be written as {{name}} in a tool file, besides {{ports.<name>}}. */
-export const PLACEHOLDERS = ['id', 'plane', 'container', 'host', 'port', 'version', 'password'];
+export const PLACEHOLDERS = ['id', 'plane', 'container', 'host', 'port', 'version', 'tag', 'password'];
 
 /** Parts of a Compose service that hud writes itself. */
 const MANAGED = ['image', 'container_name', 'restart', 'ports', 'volumes', 'networks'];
+
+/**
+ * Everything else a tool file may set on its service. The list is short on
+ * purpose: a tool file can come from a catalog sync, so it must not be able to
+ * reach outside its container. There is no way to mount a folder of the host,
+ * run privileged, or join the host's network or processes.
+ */
+export const SERVICE_KEYS = [
+  'command',
+  'entrypoint',
+  'environment',
+  'healthcheck',
+  'hostname',
+  'init',
+  'shm_size',
+  'stop_grace_period',
+  'stop_signal',
+  'tmpfs',
+  'ulimits',
+  'user',
+  'working_dir',
+];
 
 // Probes run every 2s while a tool starts and once a minute afterwards, so a
 // tool is reported ready quickly without a client process starting every few
@@ -122,14 +162,56 @@ function placeholders(value, found = new Set()) {
   return found;
 }
 
+const KEY = /^[a-z][a-z0-9-]*$/;
+
+/**
+ * Check taxonomy.yaml and return it with every list in its written order.
+ *
+ * @returns {{ categories: { key: string, name: string, about: string }[], models: { key: string, name: string }[], speaks: { key: string, name: string }[], for: { key: string, name: string }[] }}
+ */
+export function checkTaxonomy(raw) {
+  const fail = (problem) => {
+    throw new HudError(`catalog/taxonomy.yaml: ${problem}`);
+  };
+  if (!isObject(raw)) fail('the file must be a YAML mapping');
+  const unknown = Object.keys(raw).find((key) => !(key in FACETS));
+  if (unknown) fail(`unknown list "${unknown}". The lists are: ${Object.keys(FACETS).join(', ')}`);
+
+  const taxonomy = {};
+  for (const list of Object.keys(FACETS)) {
+    if (!isObject(raw[list]) || Object.keys(raw[list]).length === 0) fail(`"${list}" must list at least one "key: name"`);
+    taxonomy[list] = Object.entries(raw[list]).map(([key, value]) => {
+      if (!KEY.test(key)) fail(`"${list}" has the key "${key}". Keys are lowercase letters, digits and hyphens`);
+      if (list !== 'categories') {
+        if (!isText(value)) fail(`"${list}.${key}" needs the name the page shows for it`);
+        return { key, name: value.trim() };
+      }
+      if (!isObject(value) || !isText(value.name) || !isText(value.about)) {
+        fail(`category "${key}" needs a "name" and an "about"`);
+      }
+      return { key, name: value.name.trim(), about: value.about.trim() };
+    });
+  }
+  return taxonomy;
+}
+
+let builtInTaxonomy = null;
+
+/** The taxonomy that ships with hud. */
+function shippedTaxonomy() {
+  builtInTaxonomy ??= checkTaxonomy(parse(readFileSync(join(CATALOG_DIR, 'taxonomy.yaml'), 'utf8')));
+  return builtInTaxonomy;
+}
+
 /**
  * Check one catalog file and return it in the shape the rest of this module uses.
  * Every problem is reported with the file name and what to do about it.
  *
  * @param {string} kind  the file name without .yaml
  * @param {unknown} raw  the parsed file
+ * @param {ReturnType<typeof checkTaxonomy>} [taxonomy]  the words it may pick from
  */
-export function checkDefinition(kind, raw) {
+export function checkDefinition(kind, raw, taxonomy = shippedTaxonomy()) {
   const file = `catalog/${kind}.yaml`;
   const fail = (problem) => {
     throw new HudError(`${file}: ${problem}`);
@@ -141,24 +223,55 @@ export function checkDefinition(kind, raw) {
   if (unknown.length) fail(`unknown field "${unknown[0]}". The fields are: ${FIELDS.join(', ')}`);
 
   if (!isText(raw.name) || raw.name.length > 40) fail('"name" is required: what the card is titled, at most 40 characters');
-  if (!isText(raw.group)) fail('"group" is required: the heading the card goes under, for example Databases or Services');
   if (!isText(raw.summary) || raw.summary.length > 100) {
     fail('"summary" is required: one line for the card, at most 100 characters');
   }
 
+  // Where the tool sits in the taxonomy. The words come from taxonomy.yaml, so
+  // the page's groups and filters stay a designed set and do not sprawl.
+  const keysOf = (list) => taxonomy[list].map((entry) => entry.key);
+  const pick = (field, list, value) => {
+    if (!keysOf(list).includes(value)) {
+      fail(`"${field}" has "${value}", which is not in catalog/taxonomy.yaml. Use one of: ${keysOf(list).join(', ')}. Or add it there`);
+    }
+  };
+  if (!isText(raw.category)) fail(`"category" is required: one of ${keysOf('categories').join(', ')}`);
+  pick('category', 'categories', raw.category);
+  if (raw.model !== undefined) {
+    if (!isText(raw.model)) fail(`"model" is one of ${keysOf('models').join(', ')}`);
+    pick('model', 'models', raw.model);
+  }
+  for (const field of ['speaks', 'for']) {
+    const values = raw[field];
+    if (!Array.isArray(values) || values.length === 0 || values.some((value) => !isText(value))) {
+      fail(`"${field}" is required: a list with at least one of ${keysOf(field).join(', ')}`);
+    }
+    if (new Set(values).size !== values.length) fail(`"${field}" lists a value twice`);
+    for (const value of values) pick(field, field, value);
+  }
+
+  // A version is a major version ("16"), or an exact one ("8.19.26") that pins
+  // the image. Either way the instance is named after the major version.
   let versions = null;
+  let tags = null;
   if (raw.versions !== undefined) {
     if (!Array.isArray(raw.versions) || raw.versions.length === 0) fail('"versions" must be a list such as ["8", "7"]');
-    versions = raw.versions.map(String);
-    if (versions.some((version) => !/^\d{1,3}$/.test(version))) {
-      fail('"versions" are major versions: whole numbers such as "16", newest first');
+    // YAML reads an unquoted 26.10 as the number 26.1, which is another version.
+    if (raw.versions.some((entry) => typeof entry === 'number' && !Number.isInteger(entry))) {
+      fail('put exact versions in quotes: "26.10", or YAML reads it as the number 26.1');
     }
-    if (new Set(versions).size !== versions.length) fail('"versions" lists a version twice');
+    const written = raw.versions.map(String);
+    if (written.some((entry) => !/^\d{1,3}(\.\d{1,5}){0,3}$/.test(entry))) {
+      fail('"versions" are major versions such as "16", or exact ones such as "8.19.26", newest first');
+    }
+    versions = written.map((entry) => entry.split('.')[0]);
+    if (new Set(versions).size !== versions.length) fail('"versions" lists a major version twice');
+    tags = Object.fromEntries(versions.map((version, index) => [version, written[index]]));
   }
 
   if (!isText(raw.image) || !/:[^/]+$/.test(raw.image)) fail('"image" is required and must carry a tag, for example redis:{{version}}-alpine');
-  if (versions && !raw.image.includes('{{version}}')) {
-    fail('"image" must contain {{version}} when the tool has versions, or every version would run the same image');
+  if (versions && !/\{\{\s*(version|tag)\s*\}\}/.test(raw.image)) {
+    fail('"image" must contain {{version}} or {{tag}} when the tool has versions, or every version would run the same image');
   }
 
   if (!isObject(raw.ports) || Object.keys(raw.ports).length === 0) fail('"ports" is required: at least one "name: number"');
@@ -188,6 +301,8 @@ export function checkDefinition(kind, raw) {
   if (!isObject(service)) fail('"service" must be a mapping of Docker Compose service fields');
   const managed = Object.keys(service).find((key) => MANAGED.includes(key));
   if (managed) fail(`remove "${managed}" from "service": hud sets it from the fields above`);
+  const refused = Object.keys(service).find((key) => !SERVICE_KEYS.includes(key));
+  if (refused) fail(`"service" cannot set "${refused}". It can set: ${SERVICE_KEYS.join(', ')}`);
   const environment = isObject(service.environment) ? service.environment : {};
   const credential = Object.keys(environment).find(
     (name) => /(PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY)$/i.test(name) && !/_FILE$/i.test(name),
@@ -257,7 +372,7 @@ export function checkDefinition(kind, raw) {
   }
 
   const known = new Set(['id', 'plane', 'container', 'host', 'port', ...Object.keys(raw.ports).map((name) => `ports.${name}`)]);
-  if (versions) known.add('version');
+  if (versions) known.add('version').add('tag');
   for (const used of placeholders([raw.image, service, usage])) {
     if (!known.has(used)) fail(`unknown placeholder {{${used}}}. Available here: ${[...known].join(', ')}`);
   }
@@ -268,9 +383,13 @@ export function checkDefinition(kind, raw) {
   return {
     kind,
     name: raw.name.trim(),
-    group: raw.group.trim(),
     summary: raw.summary.trim(),
+    category: raw.category,
+    model: raw.model ?? null,
+    speaks: raw.speaks,
+    for: raw.for,
     versions,
+    tags,
     image: raw.image,
     ports: Object.entries(raw.ports),
     volumes: Object.entries(volumes),
@@ -283,31 +402,68 @@ export function checkDefinition(kind, raw) {
 }
 
 const loaded = new Map();
+let syncedDir = null;
 
 /**
- * Every tool definition, checked and in the order the HUD lists them.
- * Read once per process.
- *
- * @param {string} [dir]
+ * Also read the catalog that was synced into this folder. Called once by a
+ * process that works for a plane (the HUD server, the Compose provider), with
+ * the folder inside that plane's home. Tests never call it.
  */
-export function loadCatalog(dir = CATALOG_DIR) {
-  if (loaded.has(dir)) return loaded.get(dir);
+export function useSyncedCatalog(dir) {
+  syncedDir = dir;
+  loaded.clear();
+}
 
-  const definitions = readdirSync(dir)
-    .filter((name) => name.endsWith('.yaml'))
-    .sort()
-    .map((name) => {
-      const kind = name.slice(0, -'.yaml'.length);
+/** Read the files again the next time the catalog is asked for. */
+export function reloadCatalog() {
+  loaded.clear();
+}
+
+/** One folder of tool files, each checked. A file that fails is a problem, not a crash. */
+function readFolder(dir, taxonomy, source) {
+  const definitions = [];
+  const problems = [];
+  for (const name of readdirSync(dir).filter((file) => file.endsWith('.yaml') && file !== 'taxonomy.yaml').sort()) {
+    const kind = name.slice(0, -'.yaml'.length);
+    try {
       let raw;
       try {
         raw = parse(readFileSync(join(dir, name), 'utf8'));
       } catch (err) {
         throw new HudError(`catalog/${name}: not valid YAML: ${err.message.split('\n')[0]}`);
       }
-      return checkDefinition(kind, raw);
-    });
-  if (definitions.length === 0) throw new HudError(`there are no tool files in ${dir}`);
+      const logo = join(dir, `${kind}.svg`);
+      definitions.push({ ...checkDefinition(kind, raw, taxonomy), source, logoFile: existsSync(logo) ? logo : null });
+    } catch (err) {
+      if (!(err instanceof HudError)) throw err;
+      problems.push(err.message);
+    }
+  }
+  return { definitions, problems };
+}
 
+function readTaxonomy(dir) {
+  try {
+    return checkTaxonomy(parse(readFileSync(join(dir, 'taxonomy.yaml'), 'utf8')));
+  } catch (err) {
+    if (err instanceof HudError) throw err;
+    throw new HudError(`catalog/taxonomy.yaml: not readable: ${err.message.split('\n')[0]}`);
+  }
+}
+
+/** Every key of the first taxonomy, with the second one's additions and newer names. */
+function mergeTaxonomy(base, newer) {
+  const merged = {};
+  for (const list of Object.keys(FACETS)) {
+    const byKey = new Map(base[list].map((entry) => [entry.key, entry]));
+    for (const entry of newer[list]) byKey.set(entry.key, entry);
+    merged[list] = [...byKey.values()];
+  }
+  return merged;
+}
+
+/** What no catalog may contain, whichever files it was put together from. */
+function checkWhole(definitions) {
   const names = new Set();
   for (const definition of definitions) {
     if (names.has(definition.name)) throw new HudError(`two catalog files are named "${definition.name}"`);
@@ -323,13 +479,73 @@ export function loadCatalog(dir = CATALOG_DIR) {
       taken.set(port, tool.id);
     }
   }
+}
 
-  const rank = (group) => (GROUP_ORDER.includes(group) ? GROUP_ORDER.indexOf(group) : GROUP_ORDER.length);
-  definitions.sort(
-    (a, b) => rank(a.group) - rank(b.group) || a.group.localeCompare(b.group) || a.name.localeCompare(b.name),
+/**
+ * The whole catalog: every tool definition in the order the HUD lists them,
+ * the taxonomy, and what could not be used from a synced copy.
+ * Read once per process, until `reloadCatalog()`.
+ *
+ * @param {string} [dir]
+ */
+export function readCatalog(dir = CATALOG_DIR) {
+  if (loaded.has(dir)) return loaded.get(dir);
+
+  // The catalog in `dir` has to be right: it ships with hud, or a test wrote it.
+  let taxonomy = readTaxonomy(dir);
+  const own = readFolder(dir, taxonomy, 'built-in');
+  if (own.problems.length) throw new HudError(own.problems[0]);
+  if (own.definitions.length === 0) throw new HudError(`there are no tool files in ${dir}`);
+  checkWhole(own.definitions);
+  let definitions = own.definitions;
+
+  // A synced catalog is newer, and may be newer than this hud understands.
+  // Whatever of it is usable is used; the rest is reported.
+  const problems = [];
+  let synced = false;
+  if (dir === CATALOG_DIR && syncedDir && existsSync(join(syncedDir, 'taxonomy.yaml'))) {
+    try {
+      const newer = mergeTaxonomy(taxonomy, readTaxonomy(syncedDir));
+      const overlay = readFolder(syncedDir, newer, 'synced');
+      problems.push(...overlay.problems);
+      const byKind = new Map(definitions.map((definition) => [definition.kind, definition]));
+      for (const definition of overlay.definitions) {
+        // A synced file without a logo keeps the logo that shipped.
+        byKind.set(definition.kind, { ...definition, logoFile: definition.logoFile ?? byKind.get(definition.kind)?.logoFile ?? null });
+      }
+      const together = [...byKind.values()];
+      checkWhole(together);
+      definitions = together;
+      taxonomy = newer;
+      synced = overlay.definitions.length > 0;
+    } catch (err) {
+      if (!(err instanceof HudError)) throw err;
+      problems.push(`the synced catalog is not used: ${err.message}`);
+    }
+  }
+
+  const rank = new Map(taxonomy.categories.map((category, index) => [category.key, index]));
+  definitions = [...definitions].sort(
+    (a, b) => rank.get(a.category) - rank.get(b.category) || a.name.localeCompare(b.name),
   );
-  loaded.set(dir, definitions);
-  return definitions;
+  const result = { definitions, taxonomy, problems, synced };
+  loaded.set(dir, result);
+  return result;
+}
+
+/** Every tool definition, checked and in the order the HUD lists them. */
+export function loadCatalog(dir = CATALOG_DIR) {
+  return readCatalog(dir).definitions;
+}
+
+/** The words tools are grouped and filtered by. */
+export function loadTaxonomy(dir = CATALOG_DIR) {
+  return readCatalog(dir).taxonomy;
+}
+
+/** The logo file of a tool, or null when the catalog has none for it. */
+export function logoFile(kind, dir = CATALOG_DIR) {
+  return loadCatalog(dir).find((definition) => definition.kind === kind)?.logoFile ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -389,7 +605,8 @@ function instances(definition, config) {
       port: base + (version === null ? 0 : Number(version)) + config.portOffset,
     }));
 
-    const vars = { id, plane: config.plane, container, host, version, port: ports[0].port, password: SECRET };
+    const tag = version === null ? null : definition.tags[version];
+    const vars = { id, plane: config.plane, container, host, version, tag, port: ports[0].port, password: SECRET };
     for (const { name, port } of ports) vars[`ports.${name}`] = port;
 
     const { healthcheck, ...service } = fill(definition.service, vars);
@@ -402,8 +619,14 @@ function instances(definition, config) {
       title: definition.name,
       name: version === null ? definition.name : `${definition.name} ${version}`,
       version,
-      group: definition.group,
+      tag,
       summary: definition.summary,
+      category: definition.category,
+      model: definition.model,
+      speaks: definition.speaks,
+      for: definition.for,
+      logo: Boolean(definition.logoFile),
+      source: definition.source ?? 'built-in',
       image,
       service: id,
       container,

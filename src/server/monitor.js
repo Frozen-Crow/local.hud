@@ -1,8 +1,9 @@
 import { statSync } from 'node:fs';
-import { catalog } from '../core/catalog.js';
+import { catalog, readCatalog } from '../core/catalog.js';
 import * as mongo from '../core/mongo.js';
-import { ensureNetwork, withPlaneLock } from '../core/plane.js';
+import { ensureNetwork, withPlaneLock, writePlaneFile } from '../core/plane.js';
 import { archivePath } from '../core/project.js';
+import { lastSync, repository } from '../core/sync.js';
 import { tail } from '../utils/errors.js';
 import { run } from '../utils/exec.js';
 
@@ -91,6 +92,17 @@ export class Monitor {
     jobs.settle = () => this.settle();
   }
 
+  /**
+   * The catalog changed on disk (a sync): take the new list of tools, bring
+   * the plane file in line with it, and tell whoever is watching.
+   */
+  reload() {
+    this.tools = catalog(this.config);
+    writePlaneFile(this.home, this.config);
+    this.lastSlow = 0;
+    this.#tell();
+  }
+
   /** Subscribe to state changes. Polling runs while at least one subscriber exists. */
   watch(listener) {
     this.listeners.add(listener);
@@ -104,11 +116,17 @@ export class Monitor {
   /** The state as of now: what was last read from Docker, plus the jobs as they stand. */
   get snapshot() {
     const busy = this.jobs.busy();
+    const { taxonomy, problems } = readCatalog();
     return {
       version: this.version,
       time: Date.now(),
       docker: { ...this.docker, canStart: process.platform === 'darwin' },
       plane: { name: this.config.plane, home: this.home },
+      // Where this hud came from, for the links to GitHub. Null for a copy that does not say.
+      repo: repository(),
+      // The words the page groups and filters by, and where the catalog stands.
+      taxonomy,
+      catalog: { syncedAt: lastSync(this.home)?.at ?? null, problems, syncing: busy.has('catalog') },
       tools: this.tools.map((tool) => {
         const usage = this.stats.get(tool.container);
         return {
@@ -118,8 +136,13 @@ export class Monitor {
           title: tool.title,
           version: tool.version,
           name: tool.name,
-          group: tool.group,
           summary: tool.summary,
+          category: tool.category,
+          model: tool.model,
+          speaks: tool.speaks,
+          for: tool.for,
+          logo: tool.logo ? `/api/catalog/logo/${tool.kind}.svg` : null,
+          source: tool.source,
           image: tool.image,
           imagePresent: this.images.has(tool.image),
           container: tool.container,

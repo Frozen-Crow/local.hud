@@ -1,0 +1,48 @@
+# Elasticsearch: one single-node cluster per major version, for development.
+name: Elasticsearch
+summary: One single-node cluster with security off. Give each project an index prefix.
+
+category: search
+model: search-index
+speaks: [elasticsearch, http]
+for: [full-text-search, vector-search, logs, analytics]
+
+# Elastic publishes no tag for a major version, so each one is pinned.
+versions: ["9.5.7", "8.19.26"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: elasticsearch:{{tag}}
+
+# base + version: 19209, 19208
+ports:
+  http: 19200
+
+volumes:
+  data: /usr/share/elasticsearch/data
+
+service:
+  environment:
+    discovery.type: single-node
+    http.port: "{{port}}"
+    # A development machine: no TLS and no logins.
+    xpack.security.enabled: "false"
+    # Half a gigabyte of heap. The default would take half of Docker's memory.
+    ES_JAVA_OPTS: -Xms512m -Xmx512m
+    # Docker's disk is shared and often nearly full, which would otherwise
+    # turn every index read-only.
+    cluster.routing.allocation.disk.threshold_enabled: "false"
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null 'http://127.0.0.1:{{port}}/_cluster/health?wait_for_status=yellow&timeout=1s'"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: URL
+    value: "http://{{host}}:{{port}}"
+    link: true
+
+usage:
+  intro: It needs no login. Give each project its own index prefix so their indices stay apart.
+  environment:
+    ELASTICSEARCH_URL: "http://{{host}}:{{port}}"

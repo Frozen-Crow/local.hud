@@ -1,8 +1,10 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
+import { logoFile } from '../core/catalog.js';
 import { HudError } from '../utils/errors.js';
 import * as actions from './actions.js';
+import { docsIndex, docsPage } from './docs.js';
 
 /**
  * The HUD's HTTP server: the page, a small JSON API, and a stream of state.
@@ -55,6 +57,10 @@ export function createHudServer({ ctx, monitor, uiDir, version }) {
     ['GET', /^\/api\/ping$/, () => ({ name: 'local.hud', version, plane: ctx.config.plane })],
     ['GET', /^\/api\/state$/, () => monitor.current()],
     ['POST', /^\/api\/docker\/start$/, () => started(actions.startDocker(ctx))],
+    ['POST', /^\/api\/catalog\/sync$/, () => started(actions.syncCatalog(ctx))],
+    ['POST', /^\/api\/catalog\/reload$/, () => actions.reloadTools(ctx)],
+    ['GET', /^\/api\/docs$/, () => ({ pages: docsIndex() })],
+    ['GET', /^\/api\/docs\/([\w-]+)$/, ([slug]) => docsPage(slug)],
     ['GET', /^\/api\/tools\/([\w-]+)\/logs$/, async ([id], { query }) => ({
       logs: await actions.toolLogs(ctx, id, query.get('lines')),
     })],
@@ -79,6 +85,8 @@ export function createHudServer({ ctx, monitor, uiDir, version }) {
     if (!hosts.includes(req.headers.host)) return send(res, 403, { error: 'this address is not the HUD' });
 
     if (url.pathname === '/api/events' && req.method === 'GET') return stream(req, res);
+    const logo = req.method === 'GET' && /^\/api\/catalog\/logo\/([a-z][a-z0-9]*)\.svg$/.exec(url.pathname);
+    if (logo) return image(res, logo[1]);
     if (!url.pathname.startsWith('/api/')) return page(req, res, url.pathname);
 
     const changes = req.method !== 'GET';
@@ -107,6 +115,28 @@ export function createHudServer({ ctx, monitor, uiDir, version }) {
       }
     }
     return send(res, 404, { error: 'the HUD has no such address' });
+  }
+
+  /**
+   * A tool's logo. It may have come from a catalog sync, so it is only ever
+   * handed out as an image that can run nothing and load nothing.
+   */
+  function image(res, kind) {
+    let file = null;
+    try {
+      file = logoFile(kind);
+    } catch {
+      // A catalog that cannot be read has no logos.
+    }
+    if (!file || !existsSync(file)) return send(res, 404, { error: 'the catalog has no logo for that tool' });
+    res.writeHead(200, {
+      'content-type': 'image/svg+xml',
+      'content-length': statSync(file).size,
+      'cache-control': 'max-age=300',
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      'x-content-type-options': 'nosniff',
+    });
+    createReadStream(file).pipe(res);
   }
 
   /** Server-sent events: the whole state, again whenever it changes. */

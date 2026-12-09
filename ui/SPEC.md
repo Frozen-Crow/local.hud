@@ -5,7 +5,9 @@ follows this file.
 
 Two parts are checked by `npm test` against the code, and are marked
 **checked**: the badge words and the buttons table. Change the spec and the
-code in the same pull request, or the test fails.
+code in the same pull request, or the test fails. The rules for versions, for
+finding a tool and for links in the documentation are tested as rules, in
+`test/ui-spec.test.js` and `test/browse.test.js`.
 
 A tool's card is drawn from its file in [`catalog/`](../catalog/README.md).
 [Where a tool file shows up](#where-a-tool-file-shows-up) lists which field
@@ -14,23 +16,71 @@ ones, by the rules below.
 
 ## The page
 
-From top to bottom:
+The page has two places, **Tools** and **Docs**, with links to both in the
+header. The address says which one is open, so a reload or a shared link
+lands on the same place.
 
-- **Header.** The name, the plane's name when it is not `hud`, how many
-  versions are running and the memory they use together, and a Docker badge
-  (`Docker <version>` or `Docker is down`).
+Tools, from top to bottom:
+
+- **Header.** The name, the links to Tools and Docs, the plane's name when it
+  is not `hud`, how many versions are running and the memory they use
+  together, a Docker badge (`Docker <version>` or `Docker is down`), and a
+  link to the project on GitHub.
 - **A notice when Docker is down.** It says so and, on macOS, has a
   **Start Docker Desktop** button. Cards are dimmed and nothing on them can be
   used until Docker answers.
-- **Cards, under headings.** One heading per `group`: Databases first, then
-  Services, then any other heading by name. Under a heading, cards are ordered
-  by name. There is one card per tool file.
+- **The toolbar.** See [Finding a tool](#finding-a-tool).
+- **Cards, under headings.** One card per tool file. The headings are the
+  catalog's categories, in the catalog's order, unless another grouping is
+  chosen. Under a heading, cards are ordered by name. A heading says how many
+  cards are under it, and a category says in a few words what it is.
+- **The catalog.** See [The catalog](#the-catalog).
 - **Activity.** The last 8 things asked of the HUD, newest first, each with how
   it ended.
 - **Footer.** The version of local.hud and the plane's home folder.
 
 Clicking a tool's name opens its [panel](#the-panel) over the right side of
 the page.
+
+## Finding a tool
+
+The catalog has more tools than anyone uses at once. The toolbar narrows the
+cards three ways, which work together.
+
+**Search.** One box. Every word typed has to be found in a tool, in any of:
+its name, its summary, its image, its versions, and the names of its category,
+data model, protocols and uses. So `redis` finds Redis and also Valkey, which
+speaks the Redis protocol; `sql` finds every SQL database; `postgres 18` finds
+PostgreSQL. The `/` key puts the cursor in the box. Escape empties it.
+
+**Filters.** They come from [the taxonomy](../catalog/README.md#taxonomy) and
+from what is running:
+
+| Filter | Where | Values |
+| --- | --- | --- |
+| Category | a row of chips | The catalog's categories |
+| State | a row of chips | Running, Stopped, Not provisioned |
+| Data model | the **Filters** menu | Relational, Document, Key-value and so on |
+| Speaks | the **Filters** menu, and the chips on each card | The protocols and APIs a client can use |
+| Good for | the **Filters** menu | What people reach for a tool to do |
+
+- Within one filter, a tool has to match **any** of the chosen values. Across
+  filters it has to match **all** of them. Search and filters apply together.
+- Every value shows a count: how many tools choosing it would show, with the
+  search and the other filters applied. A value that leads nowhere is greyed.
+- A tool with several versions is in every state one of its versions is in. It
+  is "Not provisioned" only when none of its versions has a container.
+- While anything narrows the list, a line says `8 of 21 tools` and lists what
+  is switched on. Each item removes itself when clicked, and **Clear all**
+  removes everything, the search included.
+- When nothing matches, the page says so and offers **Show every tool**.
+
+**Group by.** What the cards are put under: Category (as it starts), Data
+model, What it speaks, What it is good for, State, or No groups. A tool with
+several values for the grouping is listed under each of them. A tool with
+none is listed last, under Other. A heading with no cards is not shown. The
+choice is kept in this browser. The search and filters are not: they start
+empty on every visit.
 
 ## A card
 
@@ -40,10 +90,12 @@ addresses, the numbers and the buttons.
 
 | Part | What it shows |
 | --- | --- |
-| Name | The tool's name. Clicking it opens the panel on **Connect**. |
+| Logo | The tool's mark on a white tile, or its initial when the catalog has no logo for it. |
+| Name | The tool's name, beside the logo. Clicking it opens the panel on **Connect**. |
 | Version | See [Versions](#versions). |
-| Badge | The state of the version shown. See [States](#states). |
+| Badge | The state of the version shown, under the name. See [States](#states). |
 | Summary | One line on what the tool is for. |
+| Speaks | One chip per protocol or API. Clicking one filters the page by it, and clicking it again takes the filter away. |
 | "Also running" | The other versions that are up. See [Versions](#versions). |
 | Body | Depends on the state. See [States](#states). |
 | Buttons | See [Buttons](#buttons). |
@@ -158,6 +210,46 @@ What each one does:
 A button always acts on the version the card or panel shows, never on the
 others.
 
+## The catalog
+
+A section under the cards says where the list of tools comes from and how to
+add to it:
+
+- How many tools there are, and whether the list is the one that came with
+  this copy of local.hud or was synced from GitHub, and how long ago.
+- **Sync catalog** fetches the tool files, logos and taxonomy from the
+  project's `catalog/` folder on GitHub. New tools and newer versions of tool
+  files appear at once, without reinstalling. It shows in Activity, with what
+  was added and updated. `hud sync` in a terminal does the same.
+- **Add a tool** opens the documentation on writing a tool file.
+- **Ask for one on GitHub** opens a new issue.
+
+A synced file that this copy of local.hud is too old to read is not used. The
+section lists such files, and everything else keeps working. A sync never
+removes a tool, and it changes nothing that is running until that tool is
+started again.
+
+## Documentation
+
+**Docs** shows the project's own Markdown files as pages, read from this
+installation, so they describe the version that is running:
+
+| Page | File |
+| --- | --- |
+| Overview | `README.md` |
+| Add a tool | `catalog/README.md` |
+| How the page works | `ui/SPEC.md` |
+| Contributing | `CONTRIBUTING.md` |
+
+- A list on the left has the pages, and under the open one its sections.
+- A link to another of these pages opens it here. A link to a heading scrolls
+  to it. A link to any other file opens that file on GitHub, in a new tab.
+- Above each page is the file it comes from and **Edit this page on GitHub**.
+- Under the list are links to the project, to its issues and to the tool
+  files on GitHub.
+
+The address of a page is `#docs/<page>`, or `#docs/<page>/<heading>`.
+
 ## The panel
 
 Opened by a tool's name, **How to connect**, **Logs** or **Databases**. Closed
@@ -165,7 +257,8 @@ by the ✕, by Escape, or by clicking outside it. Its address is
 `#<version id>/<tab>`, so a reload or a shared link lands on the same panel.
 
 **Top:** the tool's name, the version selector, the badge, the image, the
-uptime, and the panel's buttons from the table above.
+uptime, and the panel's buttons from the table above. Under it is a link to
+the tool's file on GitHub, which is where everything on the panel comes from.
 
 **Tabs:**
 
@@ -187,8 +280,12 @@ uptime, and the panel's buttons from the table above.
 | Field in `catalog/<tool>.yaml` | On the page |
 | --- | --- |
 | `name` | The card's and the panel's name. With a version: "MongoDB 7" in Activity and in questions. |
-| `group` | The heading the card is under. |
 | `summary` | The line under the name. |
+| `category` | The heading the card is under, and the Category filter. |
+| `model` | The Data model filter and grouping. |
+| `speaks` | The chips on the card, and the Speaks filter and grouping. |
+| `for` | The Good for filter and grouping. |
+| `<kind>.svg` beside the file | The logo on the card. |
 | `versions` | The version selector, and one entry per version in its list. |
 | `image` | The body of a card that is not provisioned, and the top of the panel. |
 | `connect` | The addresses on the card and in **Connect**. `link` makes one a link. `secret` keeps one off the card. |
@@ -207,6 +304,9 @@ draw from those:
 | `ui/src/lib/states.js` | The states, the badge words, the words for jobs. |
 | `ui/src/lib/buttons.js` | Every button: where it is, when it is there, when it can be pressed. |
 | `ui/src/lib/versions.js` | Which version a card shows, and the "Also running" line. |
+| `ui/src/lib/browse.js` | Search, filters, their counts, and grouping. |
+| `ui/src/lib/route.js` | What the address after the `#` means. |
+| `ui/src/lib/markdown.js` | Where a link in a documentation page leads. |
 
 `test/ui-spec.test.js` reads this file and fails when the badge words or the
-buttons table differ from those rules.
+buttons table differ from those rules. `test/browse.test.js` tests the rest.

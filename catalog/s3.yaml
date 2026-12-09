@@ -1,0 +1,60 @@
+# S3 storage: RustFS, an S3-compatible object store with a console.
+name: S3 storage
+summary: RustFS. S3-compatible storage with a console. Give each project a bucket.
+
+category: storage
+model: object
+speaks: [s3]
+for: [files]
+
+# ---- What runs --------------------------------------------------------------
+
+image: rustfs/rustfs:1.0.7
+
+ports:
+  s3: 19000
+  console: 19001
+
+volumes:
+  data: /data
+
+# The secret key is generated on first start (see command) and read from this
+# file when someone copies it. The access key is "hud".
+password_file: /data/.hud-secret-key
+
+service:
+  environment:
+    RUSTFS_ACCESS_KEY: hud
+    RUSTFS_SECRET_KEY_FILE: /data/.hud-secret-key
+    RUSTFS_CONSOLE_ENABLE: "true"
+  entrypoint: ["sh", "-c"]
+  command:
+    - |
+      K=/data/.hud-secret-key
+      [ -f $$K ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $$K; chmod 400 $$K; }
+      exec /etc/rustfs/entrypoint.sh rustfs --address :{{port}} --console-address :{{ports.console}} /data
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{port}}/health"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# The page a person opens comes first. The endpoint is for programs.
+connect:
+  - label: Console
+    value: "http://{{host}}:{{ports.console}}/rustfs/console/"
+    link: true
+  - label: Endpoint, for apps
+    value: "http://{{host}}:{{port}}"
+  - label: Access key
+    value: hud
+  - label: Secret key
+    value: "{{password}}"
+    secret: true
+
+usage:
+  intro: Copy the secret key above into the project environment. Clients need path-style addresses switched on.
+  environment:
+    S3_ENDPOINT: "http://{{host}}:{{port}}"
+    AWS_REGION: us-east-1
+    AWS_ACCESS_KEY_ID: hud
+    AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY}"

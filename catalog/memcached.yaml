@@ -1,0 +1,32 @@
+# Memcached: one shared cache. It keeps nothing when it stops, so it has no volume.
+name: Memcached
+summary: One shared cache, emptied whenever it stops. Give each project a key prefix.
+
+category: caches
+model: key-value
+speaks: [memcached]
+for: [caching, sessions]
+
+# ---- What runs --------------------------------------------------------------
+
+image: memcached:1-alpine
+
+ports:
+  memcached: 11311
+
+service:
+  # 64 MB of cache, which is also the image's own default.
+  command: ["memcached", "--port={{port}}", "--memory-limit=64"]
+  healthcheck:
+    test: ["CMD-SHELL", "nc -z 127.0.0.1 {{port}}"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Server
+    value: "{{host}}:{{port}}"
+
+usage:
+  intro: It has no databases to tell projects apart, so give each project its own key prefix.
+  environment:
+    MEMCACHED_SERVERS: "{{host}}:{{port}}"

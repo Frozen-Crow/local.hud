@@ -69,6 +69,17 @@ const busy = computed(() => Boolean(tool.value?.busy));
       </div>
     </template>
 
+    <p v-if="tool && hud.repo.value" class="border-b border-line bg-surface px-5 pb-3 text-xs text-muted">
+      Everything here comes from
+      <a
+        :href="`${hud.repo.value.url}/blob/${hud.repo.value.branch}/catalog/${tool.kind}.yaml`"
+        target="_blank"
+        rel="noreferrer"
+        class="font-mono text-accent underline-offset-2 hover:underline"
+        >catalog/{{ tool.kind }}.yaml</a
+      ><template v-if="tool.source === 'synced'">, in the copy synced from GitHub</template>. To change it, edit that file.
+    </p>
+
     <!-- A tab holds what it loaded and typed for one version, so each version gets its own. -->
     <Tabs v-if="tool" v-model="tab" :tabs="tabs">
       <template #connect>

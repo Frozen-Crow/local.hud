@@ -35,22 +35,29 @@ const cards = computed(() => {
   const byKind = new Map();
   for (const tool of tools.value) {
     if (!byKind.has(tool.kind)) {
-      byKind.set(tool.kind, { kind: tool.kind, title: tool.title, group: tool.group, summary: tool.summary, versions: [] });
+      byKind.set(tool.kind, {
+        kind: tool.kind,
+        title: tool.title,
+        summary: tool.summary,
+        // Where it sits in the taxonomy. The same for every version of a tool.
+        category: tool.category,
+        model: tool.model,
+        speaks: tool.speaks,
+        for: tool.for,
+        logo: tool.logo,
+        source: tool.source,
+        versions: [],
+      });
     }
     byKind.get(tool.kind).versions.push(tool);
   }
   return [...byKind.values()];
 });
 
-/** Cards under their headings, in catalog order. */
-const groups = computed(() => {
-  const byName = new Map();
-  for (const card of cards.value) {
-    if (!byName.has(card.group)) byName.set(card.group, []);
-    byName.get(card.group).push(card);
-  }
-  return [...byName].map(([name, list]) => ({ name, cards: list }));
-});
+/** The words the catalog groups and filters tools by. */
+const taxonomy = computed(() => state.value?.taxonomy ?? null);
+/** Where this hud came from: { url, branch }, or null for a copy that does not say. */
+const repo = computed(() => state.value?.repo ?? null);
 
 const running = computed(() => tools.value.filter((tool) => tool.state === 'running'));
 const memoryInUse = computed(() => running.value.reduce((sum, tool) => sum + (tool.memory?.used ?? 0), 0));
@@ -62,7 +69,9 @@ export function useHud() {
     connected,
     docker,
     tools,
-    groups,
+    cards,
+    taxonomy,
+    repo,
     jobs,
     running,
     memoryInUse,
