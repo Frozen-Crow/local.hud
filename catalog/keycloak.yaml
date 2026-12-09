@@ -1,6 +1,6 @@
-# Keycloak: sign-in for apps, in development mode.
+# Keycloak: sign-in for apps, in development mode, kept in PostgreSQL.
 name: Keycloak
-summary: Sign-in for your apps, in development mode. Give each project a realm.
+summary: Sign-in for your apps, in development mode, kept in PostgreSQL. Give each project a realm.
 
 category: platform
 speaks: [oidc, saml, http]
@@ -17,15 +17,28 @@ image: keycloak/keycloak:{{tag}}
 ports:
   http: 18000
 
+# The admin password. Realms, clients and users are in PostgreSQL.
 volumes:
   data: /opt/keycloak/data
 
 # The password of the "hud" admin login is generated on first start (see command).
 password_file: /opt/keycloak/data/hud-admin-password
 
+# Before it starts, hud gives it a database and login of its own on PostgreSQL
+# 18 (see "Tools that need another" in catalog/README.md). Keycloak takes the
+# connection in parts, as a JDBC URL.
+needs:
+  - engine: postgres
+    version: "18"
+    env:
+      KC_DB_URL: "jdbc:postgresql://{{host}}:{{port}}/{{tenant}}"
+      KC_DB_USERNAME: "{{tenant}}"
+      KC_DB_PASSWORD: "{{tenant_password}}"
+
 service:
   environment:
     KC_HEALTH_ENABLED: "true"
+    KC_DB: postgres
   entrypoint: ["bash", "-c"]
   # Keycloak reads the first admin login from its environment and has no way
   # to read it from a file, so it is put there for the server process only.

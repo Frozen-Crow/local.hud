@@ -29,6 +29,11 @@ tools. A 0.2 copy cannot read those tool files, so `hud sync` skips them and
 says so. Nothing else changes for what you run: the tools you have keep their
 data, and MongoDB project databases and their `.hud/` folders work as before.
 
+**Keycloak keeps its realms in PostgreSQL 18** from the release after 0.3.0.
+Realms made with an earlier version stay in its old built-in database, which
+it no longer reads. Export them first (each realm's **Realm settings**, then
+**Action**, **Partial export**) and import them after updating.
+
 A tool downloads its image the first time it is provisioned, not when hud is
 installed. Most are a few hundred megabytes. Ollama (3.7 GB) and OpenTelemetry
 (2.7 GB) are the large ones, so keep an eye on Docker's disk if you provision
@@ -280,8 +285,8 @@ folder with `HUD_ADOPT=1 docker compose up`.
   and derives everything else from them: the plane's Compose file, the cards,
   and the versions a project can ask for. A copy synced from GitHub is kept in
   `~/.hud/catalog` and read on top of the one that shipped.
-- **A tool that needs another**, such as Unleash on PostgreSQL, gets a
-  database of its own there before it starts, like a project does. Its login
+- **A tool that needs another**, such as Unleash and Keycloak on PostgreSQL,
+  gets a database of its own there before it starts, like a project does. Its login
   and variables are in `~/.hud/tools/<id>/`.
 - **The plane** is a Compose project named `hud`, written to
   `~/.hud/compose.yaml`, with one service per tool and version. A tool starts
