@@ -1,29 +1,47 @@
 # Use it from an AI agent
 
-`hud mcp` makes local.hud available to AI agents such as Claude Code, Cursor
-or Claude Desktop, through the [Model Context Protocol](https://modelcontextprotocol.io).
-An agent can then see what the plane runs, start the tool a project needs,
-read its logs when it misbehaves, and write the project's `compose.yaml`
-with the right addresses, without you copying anything across.
+`hud mcp` makes local.hud available to any AI agent that speaks the
+[Model Context Protocol](https://modelcontextprotocol.io): Claude Code, Codex,
+Gemini CLI, Grok, Cursor, VS Code, Claude Desktop and others. An agent can
+then see what the plane runs, start the tool a project needs, read its logs
+when it misbehaves, and write the project's `compose.yaml` with the right
+addresses, without you copying anything across.
 
 ## Set it up
 
 The server runs on your machine and talks to the agent over stdin and
 stdout. It needs `hud` on your PATH, from `npm install -g local.hud`.
 
-**Claude Code**, for every project on this machine:
+**Agents with a command for it:**
 
-```sh
-claude mcp add --scope user local-hud -- hud mcp
-```
+| Agent | Command |
+| --- | --- |
+| Claude Code | `claude mcp add --scope user local-hud -- hud mcp` |
+| Codex | `codex mcp add local-hud -- hud mcp` |
+| Gemini CLI | `gemini mcp add --scope user local-hud hud mcp` |
+| Grok | `grok mcp add local-hud hud mcp` |
 
-**Anything that reads an `mcpServers` file** (Claude Desktop, Cursor and
-others):
+**Cursor, Claude Desktop, Windsurf and anything else that reads an
+`mcpServers` file** (for Cursor, `~/.cursor/mcp.json`):
 
 ```json
 {
   "mcpServers": {
     "local-hud": {
+      "command": "hud",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+**VS Code**, in `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "local-hud": {
+      "type": "stdio",
       "command": "hud",
       "args": ["mcp"]
     }

@@ -2,3 +2,6 @@ node_modules/
 ui/dist/
 .DS_Store
 *.log
+
+# Source media for the launch film, kept out of the repo.
+*.wav

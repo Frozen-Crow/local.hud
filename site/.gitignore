@@ -1,0 +1,8 @@
+node_modules/
+.nuxt/
+.output/
+.data/
+dist
+# Generated from ../catalog by `npm run sync`.
+app/data/catalog.json
+public/logos/

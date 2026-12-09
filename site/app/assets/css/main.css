@@ -1,0 +1,44 @@
+@import "tailwindcss";
+
+/*
+ * The site's tokens. Components use the Tailwind names (bg-panel, text-muted,
+ * border-line…) and never a hex value. One dark look, on purpose: it is the
+ * HUD's own palette, and the film is dark.
+ */
+@theme {
+  --color-void: #03060a;
+  --color-bg: #070c12;
+  --color-panel: #0f1820;
+  --color-panel-2: #152029;
+  --color-line: #22313b;
+  --color-ink: #eaf1f4;
+  --color-body: #b6c3cc;
+  --color-muted: #8a9ba7;
+  --color-accent: #55cfc4;
+  --color-accent-2: #8af0e6;
+  --color-accent-soft: #12302f;
+  --color-accent-ink: #05201e;
+  --color-amber: #f2b866;
+  --color-violet: #9d8cff;
+  --color-ok: #6fd39a;
+
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    background: var(--color-void);
+    color: var(--color-ink);
+    color-scheme: dark;
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+  }
+  body { font-family: var(--font-sans); }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  /* The header is sticky, so a jump to a section stops below it. */
+  section[id] { scroll-margin-top: 4.5rem; }
+}

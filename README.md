@@ -123,12 +123,14 @@ networks:
 
 ## From an AI agent
 
-`hud mcp` is an MCP server, so an agent such as Claude Code can see what the
-plane runs, start the tool a project needs, read its logs, and write the
-project's `compose.yaml` with the right addresses:
+`hud mcp` is an MCP server, so any agent that speaks MCP (Claude Code, Codex,
+Gemini CLI, Grok, Cursor, VS Code…) can see what the plane runs, start the
+tool a project needs, read its logs, and write the project's `compose.yaml`
+with the right addresses. For example:
 
 ```sh
 claude mcp add --scope user local-hud -- hud mcp
+codex mcp add local-hud -- hud mcp
 ```
 
 An agent cannot delete data or read admin passwords: those stay on the page.
