@@ -35,3 +35,10 @@ Canonical links, the sitemap and the link-preview image use
 `NUXT_PUBLIC_SITE_URL`. It defaults to the GitHub Pages address
 `https://frozen-crow.github.io/local.hud`. Serving from a path like that also
 needs `NUXT_APP_BASE_URL=/local.hud/` when generating.
+
+## Publishing
+
+`.github/workflows/pages.yml` builds the site and publishes it to
+https://frozen-crow.github.io/local.hud/ on every push to `main` that touches
+`site/`, `catalog/` or the catalog loader. It can also be run by hand from
+the Actions tab.
