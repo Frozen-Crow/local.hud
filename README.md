@@ -19,7 +19,20 @@ hud                        # starts the HUD and opens http://hud.localhost:4830
 To update, run `npm install -g local.hud@latest`, then `hud stop && hud`. The
 tools keep running through an update, and their data stays where it was.
 `hud sync` fetches tools added to the catalog since your version was
-released, without updating local.hud itself.
+released, without updating local.hud itself. `hud --version` says which
+version you have.
+
+**Coming from 0.2?** Update rather than sync. 0.3.0 brings a database per
+project to PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse and CouchDB,
+tools that keep their data on another (Unleash on PostgreSQL), and 18 new
+tools. A 0.2 copy cannot read those tool files, so `hud sync` skips them and
+says so. Nothing else changes for what you run: the tools you have keep their
+data, and MongoDB project databases and their `.hud/` folders work as before.
+
+A tool downloads its image the first time it is provisioned, not when hud is
+installed. Most are a few hundred megabytes. Ollama (3.7 GB) and OpenTelemetry
+(2.7 GB) are the large ones, so keep an eye on Docker's disk if you provision
+many.
 
 To uninstall, run `hud stop`, then `npm uninstall -g local.hud`. That leaves
 the tools and their data in Docker, and `~/.hud`. Remove those from the HUD

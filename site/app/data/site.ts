@@ -47,5 +47,6 @@ export const FAQ = [
   { q: 'Where does my data live?', a: "In each tool's Docker volume, on your machine. A project database (MongoDB, PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse or CouchDB) is also saved into the project's own folder on docker compose down, so it survives the plane being rebuilt." },
   { q: 'Do my projects have to change?', a: 'Only to point at the shared tool: join the hud network and use its address. For MongoDB, PostgreSQL, TimescaleDB, MySQL, MariaDB, ClickHouse and CouchDB you can declare it as a Compose service and get a database and login per project.' },
   { q: 'How do I get new tools?', a: 'Run hud sync, or press Sync catalog on the page. It fetches the tool files added on GitHub since your version, without reinstalling.' },
+  { q: 'How do I update?', a: 'Run npm install -g local.hud@latest, then hud stop && hud. The tools keep running through an update, and their data stays where it was. Coming from 0.2, update rather than sync: 0.3 can read tool files that 0.2 skips.' },
   { q: 'Is it free?', a: 'Yes. It is open source under the MIT license.' },
 ];
