@@ -1,6 +1,6 @@
 {
   "name": "local.hud",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Provision, monitor and manage shared local dev tools from one page.",
   "homepage": "https://github.com/Frozen-Crow/local.hud#readme",
   "repository": {
@@ -45,5 +45,6 @@
   },
   "dependencies": {
     "yaml": "^2.9.1"
-  }
+  },
+  "license": "MIT"
 }

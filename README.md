@@ -262,3 +262,8 @@ A database per project for PostgreSQL (and namespaces for Temporal) through the
 same Compose service, named snapshots and restore from the page, database names
 that follow the git worktree, two releases of one major version side by side,
 buttons of a tool's own, and starting the HUD at login.
+
+## License
+
+[MIT](LICENSE). Tool names and logos in `catalog/` belong to their owners;
+the logo files come from [Simple Icons](https://simpleicons.org) (CC0).
