@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { MONGO_MAJORS, catalog, findTool, mongoInstance, renderCompose } from '../src/core/catalog.js';
-import { checkConfig, hudHome, loadConfig, readConfig } from '../src/core/plane.js';
+import { parse } from 'yaml';
+import { catalog, findTool, renderCompose, versionsOf } from '../src/core/catalog.js';
+import { checkConfig, composeFile, hudHome, loadConfig, readConfig, writePlaneFile } from '../src/core/plane.js';
 import { planeEnv } from '../src/utils/exec.js';
 import { HudError } from '../src/utils/errors.js';
 
@@ -18,14 +19,23 @@ test('defaults: the plane is called hud and adds nothing to its ports', () => {
 test('the catalog lists the tools the HUD can provision', () => {
   assert.deepEqual(
     catalog(real).map((tool) => tool.id),
-    ['mongo-8', 'mongo-7', 'mongo-6', 'postgres-16', 'redis-7', 'temporal', 'mail'],
+    ['mongo-8', 'mongo-7', 'mongo-6', 'postgres-16', 'redis-7', 'mail', 'temporal'],
   );
   assert.equal(findTool(real, 'redis-7').name, 'Redis 7');
   assert.equal(findTool(real, 'nope'), undefined);
 });
 
+test('the versions of a tool are one card: they share a kind and a title, and differ by version', () => {
+  const mongo = catalog(real).filter((tool) => tool.kind === 'mongo');
+  assert.deepEqual(mongo.map((tool) => tool.version), ['8', '7', '6'], 'newest first');
+  assert.deepEqual([...new Set(mongo.map((tool) => tool.title))], ['MongoDB']);
+  assert.deepEqual(mongo.map((tool) => tool.name), ['MongoDB 8', 'MongoDB 7', 'MongoDB 6']);
+  const mail = findTool(real, 'mail');
+  assert.deepEqual([mail.kind, mail.title, mail.name, mail.version], ['mail', 'Mail catcher', 'Mail catcher', null]);
+});
+
 test('a tool has one name and one main port', () => {
-  const mongo = mongoInstance(real, 7);
+  const mongo = findTool(real, 'mongo-7');
   assert.equal(mongo.service, 'mongo-7');
   assert.equal(mongo.image, 'mongo:7');
   assert.equal(mongo.container, 'hud-mongo-7');
@@ -33,7 +43,8 @@ test('a tool has one name and one main port', () => {
   assert.equal(mongo.port, 27107);
   assert.equal(mongo.replSet, 'hud-mongo-7');
   assert.equal(mongo.databases, true);
-  assert.equal(mongoInstance(real, 8).port, 27108);
+  assert.equal(mongo.passwordFile, '/data/configdb/hud-root-password');
+  assert.equal(findTool(real, 'mongo-8').port, 27108);
   assert.equal(findTool(real, 'postgres-16').port, 54316);
   assert.equal(findTool(real, 'redis-7').port, 6307);
   assert.deepEqual(findTool(real, 'temporal').ports, [
@@ -59,19 +70,20 @@ test('no two tools share a port, a container name or a volume', () => {
 });
 
 test('a second plane gets its own names and ports', () => {
-  const mongo = mongoInstance(lab, 7);
+  const mongo = findTool(lab, 'mongo-7');
   assert.equal(mongo.container, 'hudlab-mongo-7');
   assert.equal(mongo.host, 'mongo-7.hudlab.localhost');
   assert.equal(mongo.port, 28007);
-  assert.equal(findTool(lab, 'temporal').connect[1].value, 'http://temporal.hudlab.localhost:19133');
+  assert.equal(findTool(lab, 'temporal').connect.find((c) => c.link).value, 'http://temporal.hudlab.localhost:19133');
 });
 
 test('each tool says how to reach it', () => {
   const value = (id, label) => findTool(real, id).connect.find((c) => c.label === label)?.value;
   assert.equal(value('mongo-7', 'Server'), 'mongo-7.hud.localhost:27107');
   assert.equal(value('redis-7', 'URL'), 'redis://redis-7.hud.localhost:6307/0');
-  assert.equal(value('temporal', 'Address'), 'temporal.hud.localhost:17233');
-  assert.equal(value('mail', 'SMTP'), 'mail.hud.localhost:10025');
+  assert.equal(value('temporal', 'gRPC, for workers'), 'temporal.hud.localhost:17233');
+  assert.equal(value('temporal', 'Web UI'), 'http://temporal.hud.localhost:18233');
+  assert.equal(value('mail', 'SMTP, for apps'), 'mail.hud.localhost:10025');
   assert.equal(value('mail', 'Inbox'), 'http://mail.hud.localhost:15080');
   // A password is never part of the catalog; the HUD reads it from the instance on request.
   assert.equal(value('postgres-16', 'Server'), 'postgres-16.hud.localhost:54316');
@@ -81,6 +93,18 @@ test('each tool says how to reach it', () => {
   const admin = findTool(real, 'mongo-7').connect.find((c) => c.label === 'Admin URL');
   assert.equal(admin.secret, true);
   assert.match(admin.value, /^mongodb:\/\/hud:\*{8}@mongo-7\.hud\.localhost:27107\//);
+});
+
+test('a tool with a web page lists it first, and says who the other address is for', () => {
+  // Someone who opens the first address of a tool in a browser must get a page.
+  // http://mail.hud.localhost:10025 is the SMTP port: a browser shows an error there.
+  for (const id of ['mail', 'temporal']) {
+    const [first, second] = findTool(real, id).connect;
+    assert.equal(first.link, true, id);
+    assert.match(first.value, /^http:\/\//, id);
+    assert.match(second.label, /, for (apps|workers)$/, id);
+    assert.ok(!second.value.includes('://'), `${id}: not something to open in a browser`);
+  }
 });
 
 test('checkConfig refuses names and offsets that would break the plane file', () => {
@@ -93,56 +117,77 @@ test('checkConfig refuses names and offsets that would break the plane file', ()
 });
 
 test('the plane file defines every tool in the catalog', () => {
-  const yaml = renderCompose(real);
-  assert.match(yaml, /^name: hud$/m);
+  const plane = parse(renderCompose(real));
+  assert.equal(plane.name, 'hud');
+  assert.deepEqual(Object.keys(plane.services), catalog(real).map((tool) => tool.service));
   for (const tool of catalog(real)) {
-    assert.ok(yaml.includes(`  ${tool.service}:\n    image: ${tool.image}`), tool.id);
-    assert.ok(yaml.includes(`container_name: ${tool.container}`), tool.id);
-    assert.ok(yaml.includes(`aliases: [${tool.host}]`), tool.id);
-    for (const { port } of tool.ports) {
-      assert.ok(yaml.includes(`      - "127.0.0.1:${port}:${port}"`), `${tool.id} port ${port}`);
-    }
+    const service = plane.services[tool.service];
+    assert.equal(service.image, tool.image, tool.id);
+    assert.equal(service.container_name, tool.container, tool.id);
+    assert.equal(service.restart, 'unless-stopped', tool.id);
+    assert.deepEqual(service.networks, { hud: { aliases: [tool.host] } }, tool.id);
+    assert.deepEqual(service.ports.map((port) => port.target), tool.ports.map((port) => port.port), tool.id);
     for (const volume of tool.volumes) {
-      assert.ok(yaml.includes(`\n  ${volume}:\n`), `${volume} is declared`);
-      assert.ok(yaml.includes(`      - ${volume}:/`), `${volume} is mounted`);
+      assert.deepEqual(plane.volumes[volume], {}, `${volume} is declared`);
+      assert.ok(service.volumes.some((mount) => mount.startsWith(`${volume}:/`)), `${volume} is mounted`);
     }
+    assert.ok(service.healthcheck.test.length >= 2, `${tool.id} has a check, so "ready" means something`);
+    assert.equal(service.healthcheck.start_interval, '2s', tool.id);
   }
-  for (const major of MONGO_MAJORS) {
-    const mongo = mongoInstance(real, major);
-    assert.ok(yaml.includes(`--replSet ${mongo.replSet} `));
-    assert.ok(yaml.includes(`host: "${mongo.host}:${mongo.port}"`));
+  for (const version of versionsOf('mongo')) {
+    const mongo = findTool(real, `mongo-${version}`);
+    const service = plane.services[mongo.service];
+    assert.ok(service.command[0].includes(`--replSet ${mongo.replSet} `));
+    assert.ok(service.healthcheck.test[1].includes(`host: "${mongo.host}:${mongo.port}"`));
   }
 });
 
 test('the plane file publishes on loopback only, with matching port numbers', () => {
-  const published = renderCompose(real).match(/^ +- "[^"]+:\d+:\d+"$/gm);
-  const expected = catalog(real).flatMap((tool) => tool.ports).length;
-  assert.equal(published.length, expected);
-  for (const line of published) {
-    const [, address, hostPort, containerPort] = /"([^:]+):(\d+):(\d+)"/.exec(line);
-    assert.equal(address, '127.0.0.1');
-    assert.equal(hostPort, containerPort);
+  const published = Object.values(parse(renderCompose(lab)).services).flatMap((service) => service.ports);
+  assert.equal(published.length, catalog(lab).flatMap((tool) => tool.ports).length);
+  for (const port of published) {
+    assert.equal(port.host_ip, '127.0.0.1');
+    assert.equal(Number(port.published), port.target);
   }
 });
 
 test('the network belongs to no Compose project, so no "down" can remove it', () => {
-  assert.match(renderCompose(real), /networks:\n  hud:\n    name: hud\n    external: true/);
+  assert.deepEqual(parse(renderCompose(real)).networks, { hud: { name: 'hud', external: true } });
 });
 
 test('the plane file holds no password, only the paths where tools keep their own', () => {
   const yaml = renderCompose(real);
-  assert.ok(yaml.includes('MONGO_INITDB_ROOT_PASSWORD_FILE: /data/configdb/hud-root-password'));
-  assert.ok(yaml.includes('POSTGRES_PASSWORD_FILE: /hud/root-password'));
-  assert.ok(!/MONGO_INITDB_ROOT_PASSWORD:/.test(yaml));
-  assert.ok(!/POSTGRES_PASSWORD:/.test(yaml));
+  const { services } = parse(yaml);
+  assert.equal(services['mongo-7'].environment.MONGO_INITDB_ROOT_PASSWORD_FILE, '/data/configdb/hud-root-password');
+  assert.equal(services['postgres-16'].environment.POSTGRES_PASSWORD_FILE, '/hud/root-password');
+  for (const [name, service] of Object.entries(services)) {
+    for (const variable of Object.keys(service.environment ?? {})) {
+      assert.ok(!/(PASSWORD|SECRET|TOKEN|KEY)$/i.test(variable), `${name} sets ${variable}`);
+    }
+  }
+  assert.ok(!yaml.includes('********'), 'not even a masked one');
 });
 
 test('shell and Compose variables in the plane file are escaped for the right reader', () => {
-  const yaml = renderCompose(real);
+  const mongo = parse(renderCompose(real)).services['mongo-7'];
   // $$ reaches the container's shell as $; a single $ is filled in by Compose.
-  assert.ok(yaml.includes('[ -f $$C/keyfile ]'));
-  assert.ok(yaml.includes('-p "$$(cat /data/configdb/hud-root-password)"'));
-  assert.ok(yaml.includes('--wiredTigerCacheSizeGB ${HUD_MONGO_CACHE_GB:-0.5}'));
+  assert.ok(mongo.command[0].includes('[ -f $$C/keyfile ]'));
+  assert.ok(mongo.healthcheck.test[1].includes('-p "$$(cat /data/configdb/hud-root-password)"'));
+  assert.ok(mongo.command[0].includes('--wiredTigerCacheSizeGB ${HUD_MONGO_CACHE_GB:-0.5}'));
+});
+
+test('the plane file is rewritten when the catalog has moved on, and left alone when it has not', () => {
+  const home = mkdtempSync(join(tmpdir(), 'hud-test-'));
+  try {
+    assert.equal(writePlaneFile(home, real), 'written');
+    assert.equal(writePlaneFile(home, real), 'unchanged');
+    // What an older hud left behind: a file that has never heard of some tool.
+    writeFileSync(composeFile(home), 'name: hud\nservices: {}\n');
+    assert.equal(writePlaneFile(home, real), 'updated');
+    assert.equal(writePlaneFile(home, real), 'unchanged');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('hudHome honours HUD_HOME', () => {

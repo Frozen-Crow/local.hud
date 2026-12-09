@@ -1,0 +1,40 @@
+# Mail catcher: smtp4dev. Accepts every message and delivers none.
+name: Mail catcher
+group: Services
+summary: smtp4dev. Catches everything your apps send and shows it in one inbox.
+
+# ---- What runs --------------------------------------------------------------
+
+image: rnwood/smtp4dev:latest
+
+ports:
+  smtp: 10025
+  ui: 15080
+
+volumes:
+  data: /smtp4dev
+
+service:
+  # No IMAP: nothing here needs it.
+  command: ["--urls=http://*:{{ports.ui}}", "--smtpport={{ports.smtp}}", "--imapport=", "--hostname={{host}}"]
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:{{ports.ui}}/"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# The page a person opens comes first. The SMTP address is for programs: a
+# browser pointed at it only shows an error.
+connect:
+  - label: Inbox
+    value: "http://{{host}}:{{ports.ui}}"
+    link: true
+  - label: SMTP, for apps
+    value: "{{host}}:{{ports.smtp}}"
+
+usage:
+  intro: >-
+    Point the app at it and every message it sends lands in the inbox, whoever
+    it was addressed to.
+  environment:
+    MAIL_HOST: "{{host}}"
+    MAIL_PORT: "{{ports.smtp}}"

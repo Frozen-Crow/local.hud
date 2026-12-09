@@ -1,33 +1,34 @@
 <script setup>
 import { computed } from 'vue';
+import { STATE_WORDS } from '../../lib/states.js';
+import StatusDot from './StatusDot.vue';
 
 const props = defineProps({
   /** running | starting | working | stopped | unhealthy | absent | unknown */
   state: { type: String, required: true },
+  /** Shown in place of the state's own word. */
   label: { type: String, default: '' },
 });
 
-// A state has a colour, a word and a shape: the dot is solid when the tool is
-// up, hollow when it is not there, and pulses while something is in progress.
-const STATES = {
-  running: { word: 'Running', tone: 'text-ok bg-ok-soft', dot: 'bg-ok' },
-  starting: { word: 'Starting', tone: 'text-accent bg-accent-soft', dot: 'bg-accent animate-pulse' },
-  working: { word: 'Working', tone: 'text-accent bg-accent-soft', dot: 'bg-accent animate-pulse' },
-  stopped: { word: 'Stopped', tone: 'text-warn bg-warn-soft', dot: 'bg-warn' },
-  unhealthy: { word: 'Unhealthy', tone: 'text-bad bg-bad-soft', dot: 'bg-bad' },
-  absent: { word: 'Not provisioned', tone: 'text-muted bg-sunken', dot: 'border border-muted' },
-  unknown: { word: 'Unknown', tone: 'text-muted bg-sunken', dot: 'border border-muted' },
+const TONES = {
+  running: 'text-ok bg-ok-soft',
+  starting: 'text-accent bg-accent-soft',
+  working: 'text-accent bg-accent-soft',
+  stopped: 'text-warn bg-warn-soft',
+  unhealthy: 'text-bad bg-bad-soft',
+  absent: 'text-muted bg-sunken',
+  unknown: 'text-muted bg-sunken',
 };
 
-const look = computed(() => STATES[props.state] ?? STATES.absent);
+const word = computed(() => props.label || STATE_WORDS[props.state] || 'Working');
 </script>
 
 <template>
   <span
     class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium tracking-wide whitespace-nowrap uppercase"
-    :class="look.tone"
+    :class="TONES[state] ?? TONES.absent"
   >
-    <span class="size-1.5 rounded-full" :class="look.dot" />
-    {{ label || look.word }}
+    <StatusDot :state="state" />
+    {{ word }}
   </span>
 </template>

@@ -1,37 +1,49 @@
 <script setup>
-import { ArrowTopRightOnSquareIcon } from '@heroicons/vue/20/solid';
 import { computed } from 'vue';
 import { useClock } from '../../composables/useClock.js';
 import { useHud } from '../../composables/useHud.js';
-import { BUSY_WORDS, useToolActions } from '../../composables/useToolActions.js';
+import { useVersions } from '../../composables/useVersions.js';
 import { bytes, percent, uptime } from '../../lib/format.js';
-import Button from '../ui/Button.vue';
+import { isUp, jobWord } from '../../lib/states.js';
+import { alsoRunning, shownVersion } from '../../lib/versions.js';
 import CopyField from '../ui/CopyField.vue';
-import Dropdown from '../ui/Dropdown.vue';
-import DropdownItem from '../ui/DropdownItem.vue';
 import Meter from '../ui/Meter.vue';
 import Spinner from '../ui/Spinner.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
+import ToolButtons from './ToolButtons.vue';
+import VersionSelect from './VersionSelect.vue';
 
+/**
+ * One tool, whatever number of versions it comes in. The card shows one
+ * version at a time: everything on it, buttons included, is about that one.
+ */
 const props = defineProps({
-  tool: { type: Object, required: true },
+  /** { kind, title, group, summary, versions } */
+  card: { type: Object, required: true },
 });
+/** (id of the version shown, tab of the panel to open) */
 const emit = defineEmits(['open']);
 
 const hud = useHud();
 const now = useClock();
-const act = useToolActions();
+const versions = useVersions();
 
-const job = computed(() => hud.jobFor(props.tool.id));
-const busy = computed(() => Boolean(props.tool.busy));
-const shownState = computed(() => (busy.value ? 'working' : props.tool.state));
-const badgeLabel = computed(() => (busy.value ? (BUSY_WORDS[props.tool.busy] ?? 'Working') : ''));
+const tool = computed(() => shownVersion(props.card.versions, versions.picked(props.card.kind)));
+const selected = computed({
+  get: () => tool.value.id,
+  set: (id) => versions.pick(props.card.kind, id),
+});
+const others = computed(() => alsoRunning(props.card.versions, tool.value));
 
-const address = computed(() => props.tool.connect.find((entry) => !entry.secret && !entry.link));
-const webUi = computed(() => props.tool.connect.find((entry) => entry.link));
-const databaseCount = computed(() => hud.databases(props.tool.id).length);
+const job = computed(() => hud.jobFor(tool.value.id));
+const busy = computed(() => Boolean(tool.value.busy));
+const shownState = computed(() => (busy.value ? 'working' : tool.value.state));
+const badgeLabel = computed(() => jobWord(tool.value));
+
+// Every address that can be shown as it is. Ones with a password are in the panel.
+const addresses = computed(() => tool.value.connect.filter((entry) => !entry.secret));
 const memoryShare = computed(() => {
-  const memory = props.tool.memory;
+  const memory = tool.value.memory;
   return memory?.used && memory?.limit ? memory.used / memory.limit : 0;
 });
 </script>
@@ -39,15 +51,30 @@ const memoryShare = computed(() => {
 <template>
   <article class="flex flex-col rounded-lg border border-line bg-surface p-4">
     <header>
-      <div class="flex items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <h3 class="min-w-0 font-semibold text-ink">
-          <button type="button" class="rounded text-left hover:text-accent" @click="emit('open', 'connect')">
-            {{ tool.name }}
+          <button type="button" class="rounded text-left hover:text-accent" @click="emit('open', tool.id, 'connect')">
+            {{ card.title }}
           </button>
         </h3>
-        <StatusBadge :state="shownState" :label="badgeLabel" />
+        <VersionSelect v-if="tool.version !== null" v-model="selected" :title="card.title" :versions="card.versions" />
+        <StatusBadge class="ml-auto" :state="shownState" :label="badgeLabel" />
       </div>
-      <p class="mt-1 text-sm text-muted">{{ tool.summary }}</p>
+      <p class="mt-1.5 text-sm text-muted">{{ card.summary }}</p>
+      <!-- A version that is up must not be hidden behind the one that is shown. -->
+      <p v-if="others.length" class="mt-1.5 text-xs text-muted">
+        Also running:
+        <template v-for="(other, index) in others" :key="other.id">
+          <button
+            type="button"
+            class="rounded font-mono font-medium text-accent underline-offset-2 hover:underline"
+            :aria-label="`Show ${other.name}`"
+            @click="selected = other.id"
+          >
+            {{ other.version }}</button
+          ><span v-if="index < others.length - 1">, </span>
+        </template>
+      </p>
     </header>
 
     <div class="mt-4 flex-1">
@@ -56,8 +83,16 @@ const memoryShare = computed(() => {
         {{ job?.message || badgeLabel }}
       </p>
 
-      <template v-else-if="tool.state === 'running' || tool.state === 'starting' || tool.state === 'unhealthy'">
-        <CopyField v-if="address" :label="address.label" :value="address.value" />
+      <template v-else-if="isUp(tool.state)">
+        <div class="space-y-2.5">
+          <CopyField
+            v-for="entry in addresses"
+            :key="entry.label"
+            :label="entry.label"
+            :value="entry.value"
+            :link="entry.link"
+          />
+        </div>
         <dl class="mt-3 grid grid-cols-3 gap-3 text-sm">
           <div>
             <dt class="font-mono text-[11px] tracking-wide text-muted uppercase">CPU</dt>
@@ -95,42 +130,7 @@ const memoryShare = computed(() => {
     </div>
 
     <footer class="mt-4 flex items-center gap-2">
-      <span v-if="tool.state === 'unknown'" />
-      <Button v-else-if="tool.state === 'absent'" variant="primary" size="sm" :disabled="busy" @click="act.start(tool)">
-        Provision
-      </Button>
-      <Button v-else-if="tool.state === 'stopped'" variant="primary" size="sm" :disabled="busy" @click="act.start(tool)">
-        Start
-      </Button>
-      <Button v-else-if="tool.state === 'running'" size="sm" :disabled="busy" @click="act.stop(tool)">Stop</Button>
-      <Button v-else size="sm" :disabled="busy" @click="act.restart(tool)">Restart</Button>
-
-      <Button v-if="tool.hasDatabases && tool.state === 'running'" size="sm" @click="emit('open', 'databases')">
-        Databases
-        <span class="rounded-full bg-sunken px-1.5 font-mono text-[11px] text-muted tabular-nums">{{ databaseCount }}</span>
-      </Button>
-      <a
-        v-if="webUi && tool.state === 'running'"
-        :href="webUi.value"
-        target="_blank"
-        rel="noreferrer"
-        class="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-sm font-medium text-ink hover:border-muted"
-      >
-        {{ webUi.label }}
-        <ArrowTopRightOnSquareIcon class="size-4 text-muted" />
-      </a>
-
-      <span class="flex-1" />
-
-      <Dropdown :label="`More for ${tool.name}`">
-        <DropdownItem @select="emit('open', 'connect')">How to connect</DropdownItem>
-        <DropdownItem :disabled="tool.state === 'absent'" @select="emit('open', 'logs')">Logs</DropdownItem>
-        <DropdownItem :disabled="busy || tool.state !== 'running'" @select="act.restart(tool)">Restart</DropdownItem>
-        <DropdownItem :disabled="busy || tool.state === 'absent'" @select="act.remove(tool)">
-          Remove, keep data
-        </DropdownItem>
-        <DropdownItem danger :disabled="busy" @select="act.purge(tool)">Delete with all data…</DropdownItem>
-      </Dropdown>
+      <ToolButtons :tool="tool" surface="card" @open="(tab) => emit('open', tool.id, tab)" />
     </footer>
   </article>
 </template>

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import * as mongo from '../core/mongo.js';
-import { mongoInstance } from '../core/catalog.js';
+import { findVersion, resolveVersion } from '../core/catalog.js';
 import { containerState, ensureInstance, hudHome, loadConfig } from '../core/plane.js';
 import * as project from '../core/project.js';
 import { parseComposeArgs } from '../utils/args.js';
@@ -86,7 +86,7 @@ async function context({ project: projectName, service, options }) {
   if (options.engine !== 'mongo' && options.engine !== 'mongodb') {
     throw new HudError(`engine "${options.engine ?? ''}" is not supported yet (supported: mongo)`);
   }
-  const major = mongo.parseMongoVersion(options.version);
+  resolveVersion('mongo', options.version); // refused before anything is read or touched
   if (options.env !== undefined && !isEnvName(options.env)) {
     throw new HudError(`option env: "${options.env}" is not a usable variable name`);
   }
@@ -96,7 +96,7 @@ async function context({ project: projectName, service, options }) {
   return {
     home,
     config,
-    inst: mongoInstance(config, major),
+    inst: findVersion(config, 'mongo', options.version),
     projectName,
     tenant: tenantName(projectName),
     service,

@@ -27,18 +27,19 @@ async function onCopy() {
   <div class="min-w-0">
     <div class="font-mono text-[11px] tracking-wide text-muted uppercase">{{ label }}</div>
     <div class="mt-1 flex items-center gap-1 rounded-md border border-line bg-sunken py-1 pr-1 pl-3">
-      <code class="min-w-0 flex-1 truncate font-mono text-xs text-ink select-all" :title="value">{{ value }}</code>
+      <!-- A web address is a link: clicking it opens the page it names. -->
       <a
         v-if="link"
         :href="value"
         target="_blank"
         rel="noreferrer"
-        class="grid size-7 shrink-0 place-items-center rounded text-muted hover:bg-surface hover:text-ink"
-        :aria-label="`Open ${label}`"
-        :title="`Open ${label}`"
+        class="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-xs text-accent underline-offset-2 hover:underline"
+        :title="`Open ${value}`"
       >
-        <ArrowTopRightOnSquareIcon class="size-4" />
+        <span class="truncate">{{ value }}</span>
+        <ArrowTopRightOnSquareIcon class="size-3.5 shrink-0" />
       </a>
+      <code v-else class="min-w-0 flex-1 truncate font-mono text-xs text-ink select-all" :title="value">{{ value }}</code>
       <button
         type="button"
         class="grid size-7 shrink-0 place-items-center rounded text-muted hover:bg-surface hover:text-ink"

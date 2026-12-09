@@ -1,0 +1,51 @@
+# PostgreSQL: one shared server per major version.
+name: PostgreSQL
+group: Databases
+summary: One shared server. Create a database per project with the login below.
+
+versions: ["16"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: postgres:{{version}}-alpine
+
+# base + version: 54316
+ports:
+  postgres: 54300
+
+volumes:
+  data: /var/lib/postgresql/data
+  config: /hud
+
+# The superuser is "hud". Its password is generated on first start (see
+# command) and read from this file when someone copies the URL.
+password_file: /hud/root-password
+
+service:
+  environment:
+    POSTGRES_USER: hud
+    POSTGRES_PASSWORD_FILE: /hud/root-password
+  entrypoint: ["sh", "-c"]
+  command:
+    - |
+      [ -f /hud/root-password ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /hud/root-password; chmod 400 /hud/root-password; }
+      exec docker-entrypoint.sh postgres -p {{port}}
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -p {{port}} -U hud"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Server
+    value: "{{host}}:{{port}}"
+  - label: URL
+    value: "postgres://hud:{{password}}@{{host}}:{{port}}/hud"
+    secret: true
+
+# The variables a project sets. The HUD shows them inside a compose example.
+usage:
+  intro: >-
+    Copy the URL above (it carries the password) into the project environment,
+    and put the service on the shared network.
+  environment:
+    DATABASE_URL: "${DATABASE_URL}"

@@ -1,12 +1,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import {
-  MONGO_ROOT_PASSWORD_FILE,
-  POSTGRES_ROOT_PASSWORD_FILE,
-  SECRET,
-  findTool,
-} from '../core/catalog.js';
+import { SECRET, findTool } from '../core/catalog.js';
 import * as mongo from '../core/mongo.js';
 import { containerState, ensureInstance, planeCompose, withPlaneLock } from '../core/plane.js';
 import * as project from '../core/project.js';
@@ -133,8 +128,7 @@ export async function toolConnect(ctx, id) {
   const entries = t.connect;
   if (!entries.some((entry) => entry.secret)) return entries;
 
-  const file = t.kind === 'mongo' ? MONGO_ROOT_PASSWORD_FILE : POSTGRES_ROOT_PASSWORD_FILE;
-  const result = await run('docker', ['exec', t.container, 'cat', file], { timeoutMs: 10_000 });
+  const result = await run('docker', ['exec', t.container, 'cat', t.passwordFile], { timeoutMs: 10_000 });
   if (result.code !== 0) throw new HudError(`${t.name} has to be running to show its password`);
   const password = result.stdout.trim();
   return entries.map((entry) =>

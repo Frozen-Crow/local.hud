@@ -1,19 +1,27 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watchEffect } from 'vue';
 import ActivityList from '../components/activity/ActivityList.vue';
 import DockerDown from '../components/system/DockerDown.vue';
 import ToolCard from '../components/tools/ToolCard.vue';
 import ToolPanel from '../components/tools/ToolPanel.vue';
 import StatusBadge from '../components/ui/StatusBadge.vue';
 import { useHud } from '../composables/useHud.js';
+import { useVersions } from '../composables/useVersions.js';
 import AppLayout from '../layouts/AppLayout.vue';
 import { bytes } from '../lib/format.js';
 
-const { state, connected, docker, groups, running, memoryInUse } = useHud();
+const { state, connected, docker, groups, running, memoryInUse, tool } = useHud();
+const versions = useVersions();
 
 // The open tool is in the address, so a reload or a shared link lands on it.
+// It is one version of a tool (mongo-7), and its card follows it: the panel
+// and the card behind it always show the same version.
 const openTool = ref(null);
 const openTab = ref('connect');
+watchEffect(() => {
+  const open = tool(openTool.value);
+  if (open) versions.pick(open.kind, open.id);
+});
 
 function readHash() {
   const [id, tab] = window.location.hash.slice(1).split('/');
@@ -78,14 +86,20 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', readHash));
           :class="docker?.ok ? '' : 'pointer-events-none opacity-50'"
           :inert="!docker?.ok"
         >
-          <ToolCard v-for="tool in group.tools" :key="tool.id" :tool="tool" @open="(tab) => show(tool.id, tab)" />
+          <ToolCard v-for="card in group.cards" :key="card.kind" :card="card" @open="show" />
         </div>
       </section>
 
       <ActivityList />
     </div>
 
-    <ToolPanel :tool-id="openTool" :tab="openTab" @update:tab="(tab) => show(openTool, tab)" @close="show(null)" />
+    <ToolPanel
+      :tool-id="openTool"
+      :tab="openTab"
+      @update:tab="(tab) => show(openTool, tab)"
+      @version="(id) => show(id, openTab)"
+      @close="show(null)"
+    />
 
     <template #footer>
       <span v-if="state">local.hud {{ state.version }} · {{ state.plane.home }}</span>

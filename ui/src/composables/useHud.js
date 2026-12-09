@@ -27,14 +27,29 @@ const tools = computed(() => state.value?.tools ?? []);
 const jobs = computed(() => state.value?.jobs ?? []);
 const docker = computed(() => state.value?.docker ?? null);
 
-/** Tools under their headings, in catalog order. */
+/**
+ * One card per tool. The instances the server sends are versions: those of one
+ * kind belong on one card, newest first, as the catalog lists them.
+ */
+const cards = computed(() => {
+  const byKind = new Map();
+  for (const tool of tools.value) {
+    if (!byKind.has(tool.kind)) {
+      byKind.set(tool.kind, { kind: tool.kind, title: tool.title, group: tool.group, summary: tool.summary, versions: [] });
+    }
+    byKind.get(tool.kind).versions.push(tool);
+  }
+  return [...byKind.values()];
+});
+
+/** Cards under their headings, in catalog order. */
 const groups = computed(() => {
   const byName = new Map();
-  for (const tool of tools.value) {
-    if (!byName.has(tool.group)) byName.set(tool.group, []);
-    byName.get(tool.group).push(tool);
+  for (const card of cards.value) {
+    if (!byName.has(card.group)) byName.set(card.group, []);
+    byName.get(card.group).push(card);
   }
-  return [...byName].map(([name, list]) => ({ name, tools: list }));
+  return [...byName].map(([name, list]) => ({ name, cards: list }));
 });
 
 const running = computed(() => tools.value.filter((tool) => tool.state === 'running'));
@@ -51,7 +66,10 @@ export function useHud() {
     jobs,
     running,
     memoryInUse,
+    /** One version of a tool, by its id (mongo-7). */
     tool: (id) => tools.value.find((tool) => tool.id === id) ?? null,
+    /** A tool with all of its versions, by its kind (mongo). */
+    card: (kind) => cards.value.find((card) => card.kind === kind) ?? null,
     databases: (id) => state.value?.databases?.[id] ?? [],
     /** The job that is working on a tool right now, if any. */
     jobFor: (id) => jobs.value.find((job) => job.tool === id && job.status === 'running') ?? null,

@@ -1,0 +1,39 @@
+# Temporal: the dev server from the Temporal CLI image, with its web UI.
+name: Temporal
+group: Services
+summary: One dev server for every project. Use a namespace per project.
+
+# ---- What runs --------------------------------------------------------------
+
+image: temporalio/temporal:1.9.1
+
+ports:
+  grpc: 17233
+  ui: 18233
+
+# The image runs as a non-root user whose home this is, so the volume is writable.
+volumes:
+  data: /home/temporal
+
+service:
+  command: ["server", "start-dev", "--ip", "0.0.0.0", "--port", "{{ports.grpc}}", "--ui-port", "{{ports.ui}}", "--db-filename", "/home/temporal/temporal.db"]
+  healthcheck:
+    test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:{{ports.grpc}}"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# The page a person opens comes first. The gRPC address is for programs: a
+# browser pointed at it only shows an error.
+connect:
+  - label: Web UI
+    value: "http://{{host}}:{{ports.ui}}"
+    link: true
+  - label: gRPC, for workers
+    value: "{{host}}:{{ports.grpc}}"
+
+usage:
+  intro: Use one namespace per project so their workflows stay apart.
+  service: worker
+  environment:
+    TEMPORAL_ADDRESS: "{{host}}:{{ports.grpc}}"
+    TEMPORAL_NAMESPACE: my-project

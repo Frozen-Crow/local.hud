@@ -1,0 +1,91 @@
+# MongoDB: one mongod per major version, each a single-node replica set with
+# access control, so every project gets transactions and its own login.
+name: MongoDB
+group: Databases
+summary: A database and login per project, saved into the project folder.
+
+# One instance per version, newest first. They can run side by side, and the
+# card has a selector for them.
+versions: ["8", "7", "6"]
+
+# ---- What runs --------------------------------------------------------------
+
+image: mongo:{{version}}
+
+# base + version: 27108, 27107, 27106
+ports:
+  mongodb: 27100
+
+volumes:
+  data: /data/db
+  config: /data/configdb
+
+# The root password is generated on first start (see command) and read from
+# this file when someone copies the admin URL.
+password_file: /data/configdb/hud-root-password
+
+# hud can give each project its own database on this tool. That adds the
+# Databases button and tab.
+projects: mongo
+
+service:
+  environment:
+    MONGO_INITDB_ROOT_USERNAME: hud
+    MONGO_INITDB_ROOT_PASSWORD_FILE: /data/configdb/hud-root-password
+  entrypoint: ["bash", "-c"]
+  # A replica set with access control needs a keyfile. It and the root password
+  # are created inside the config volume, so neither exists on the host.
+  command:
+    - |
+      C=/data/configdb
+      [ -f $$C/keyfile ] || { head -c 756 /dev/urandom | base64 -w0 > $$C/keyfile; chmod 400 $$C/keyfile; }
+      [ -f /data/configdb/hud-root-password ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /data/configdb/hud-root-password; chmod 400 /data/configdb/hud-root-password; }
+      exec docker-entrypoint.sh mongod --port {{port}} --bind_ip_all \
+        --replSet {{container}} --keyFile $$C/keyfile --wiredTigerCacheSizeGB ${HUD_MONGO_CACHE_GB:-0.5}
+  # The check doubles as the one-time rs.initiate, and passes only when the
+  # node accepts writes.
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - >
+        mongosh --quiet --port {{port}} -u hud -p "$$(cat /data/configdb/hud-root-password)" --authenticationDatabase admin --eval
+        'try { rs.status() } catch (e) { rs.initiate({_id: "{{container}}", members: [{_id: 0, host: "{{host}}:{{port}}"}]}) }
+        quit(db.hello().isWritablePrimary ? 0 : 1)'
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+# Addresses, each with a copy button. One with a password is only in the panel.
+connect:
+  - label: Server
+    value: "{{host}}:{{port}}"
+  - label: Admin URL
+    value: "mongodb://hud:{{password}}@{{host}}:{{port}}/?authSource=admin&replicaSet={{container}}"
+    secret: true
+
+# "Use it from a project" in the panel. This one needs a whole example,
+# because the project declares the database as a service of its own.
+usage:
+  intro: >-
+    Declare it as a service. Docker Compose then gives the project its own
+    database on every up, and saves it into the project folder on down.
+  compose: |
+    services:
+      api:
+        depends_on: [mongodb]         # receives MONGODB_URI
+        env_file:
+          - path: .hud/env
+            required: false
+        networks: [default, {{plane}}]
+
+      mongodb:
+        provider:
+          type: hud
+          options:
+            engine: mongo
+            version: "{{version}}"
+        volumes:
+          - ./.hud:/hud               # the project's data folder
+
+    networks:
+      {{plane}}:
+        external: true

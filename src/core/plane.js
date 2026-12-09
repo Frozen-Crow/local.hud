@@ -86,14 +86,27 @@ export async function prepareHome(home = hudHome(), wanted = {}) {
   }
   if (!existing) writeFileAtomic(configFile(home), `${JSON.stringify(config, null, 2)}\n`);
 
-  const yaml = renderCompose(config);
-  const before = existsSync(composeFile(home)) ? readFileSync(composeFile(home), 'utf8') : null;
-  if (before !== yaml) writeFileAtomic(composeFile(home), yaml);
+  const planeFile = writePlaneFile(home, config);
   const check = await planeCompose(home, config, ['config', '--quiet']);
   if (check.code !== 0) {
     throw new HudError(`Docker Compose rejects ${composeFile(home)}: ${tail(check.stderr)}`);
   }
-  return { config, planeFile: before === null ? 'written' : before === yaml ? 'unchanged' : 'updated' };
+  return { config, planeFile };
+}
+
+/**
+ * Bring the plane's Compose file in line with the catalog.
+ *
+ * The file is derived, so it is rewritten whenever it differs: after an
+ * upgrade the catalog may have a version the file on disk has never heard of.
+ *
+ * @returns {'written' | 'updated' | 'unchanged'}
+ */
+export function writePlaneFile(home, config) {
+  const yaml = renderCompose(config);
+  const before = existsSync(composeFile(home)) ? readFileSync(composeFile(home), 'utf8') : null;
+  if (before !== yaml) writeFileAtomic(composeFile(home), yaml);
+  return before === null ? 'written' : before === yaml ? 'unchanged' : 'updated';
 }
 
 /** @returns {Promise<{ engine: string, compose: string }>} */
@@ -179,6 +192,7 @@ export async function ensureInstance(home, config, tool, { force = false, onStar
     if (!force && (await containerState(tool)) === 'healthy') return;
     const image = await run('docker', ['image', 'inspect', '-f', '{{.Id}}', tool.image]);
     onStart?.({ pull: image.code !== 0 });
+    writePlaneFile(home, config);
     await ensureNetwork(config);
     const result = await planeCompose(home, config, [
       'up',

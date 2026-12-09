@@ -106,8 +106,27 @@ describe('the HUD server against a real plane', { skip: !enabled && 'set HUD_IT=
     assert.equal(s.plane.name, PLANE);
     assert.deepEqual(
       s.tools.map((t) => [t.id, t.state]),
-      ['mongo-8', 'mongo-7', 'mongo-6', 'postgres-16', 'redis-7', 'temporal', 'mail'].map((id) => [id, 'absent']),
+      ['mongo-8', 'mongo-7', 'mongo-6', 'postgres-16', 'redis-7', 'mail', 'temporal'].map((id) => [id, 'absent']),
     );
+    // What the page needs to draw one card per tool with a version selector.
+    assert.deepEqual(
+      s.tools.map((t) => [t.kind, t.title, t.version]),
+      [
+        ['mongo', 'MongoDB', '8'],
+        ['mongo', 'MongoDB', '7'],
+        ['mongo', 'MongoDB', '6'],
+        ['postgres', 'PostgreSQL', '16'],
+        ['redis', 'Redis', '7'],
+        ['mail', 'Mail catcher', null],
+        ['temporal', 'Temporal', null],
+      ],
+    );
+    const mongo = s.tools.find((t) => t.id === 'mongo-7');
+    assert.equal(mongo.name, 'MongoDB 7');
+    assert.equal(mongo.keepsData, true);
+    assert.equal(mongo.hasDatabases, true);
+    assert.match(mongo.usage.compose, new RegExp(`version: "7"[\\s\\S]*\\n  ${PLANE}:\\n    external: true$`));
+    assert.match(s.tools.find((t) => t.id === 'mail').usage.compose, new RegExp(`MAIL_HOST: mail\\.${PLANE}\\.localhost\\n      MAIL_PORT: "${10025 + OFFSET}"`));
     assert.equal((await api('GET', '/api/ping')).body.name, 'local.hud');
     assert.equal((await api('GET', '/api/nope')).status, 404);
     assert.equal((await api('POST', '/api/tools/nope/start')).status, 400);

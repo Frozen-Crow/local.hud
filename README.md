@@ -30,7 +30,9 @@ network.
 
 ## The page
 
-Every tool has a card with its state, address, CPU, memory and uptime.
+Every tool has one card with its state, addresses, CPU, memory and uptime. A
+tool that comes in several versions has a version selector on its card: each
+version is its own instance, and they can run side by side.
 
 - **Provision** starts a tool for the first time (and downloads its image if
   needed). **Stop** and **Start** keep its data.
@@ -44,7 +46,14 @@ Every tool has a card with its state, address, CPU, memory and uptime.
 - **Activity** shows what was asked of the HUD and how it ended.
 - If Docker is not running the page says so, and on macOS offers to start it.
 
+[`ui/SPEC.md`](ui/SPEC.md) is the full description: every button and when it
+is there, how the version selector decides what to show, and what each tab of
+the panel holds.
+
 ## The tools
+
+Each tool is one YAML file in [`catalog/`](catalog/README.md). Adding a tool
+or a version is a pull request with that one file.
 
 | Tool | Address | Projects get |
 | --- | --- | --- |
@@ -173,9 +182,13 @@ folder with `HUD_ADOPT=1 docker compose up`.
 
 ## How it is put together
 
+- **The catalog** is the folder of tool files. hud checks them when it starts
+  and derives everything else from them: the plane's Compose file, the cards,
+  and the versions a project can ask for.
 - **The plane** is a Compose project named `hud`, written to
-  `~/.hud/compose.yaml`, with one service per tool. A tool starts when it is
-  provisioned from the HUD or asked for by a project, and then keeps running.
+  `~/.hud/compose.yaml`, with one service per tool and version. A tool starts
+  when it is provisioned from the HUD or asked for by a project, and then
+  keeps running.
 - **Passwords** for MongoDB and PostgreSQL are generated inside each tool's own
   Docker volume on first start. They are not in `~/.hud` or in the container's
   environment. The HUD reads one from the running tool at the moment you copy
@@ -186,23 +199,25 @@ folder with `HUD_ADOPT=1 docker compose up`.
 - **Settings**: `HUD_PORT` moves the page off 4830. `HUD_MONGO_CACHE_GB=1` in
   `~/.hud/.env` raises MongoDB's cache from 0.5 GB (recreate the tool after).
 
-Layout: `src/core` (the catalog of tools, the plane, MongoDB, the project
-folder), `src/server` (state, actions, HTTP), `src/commands`, and the page in
-`ui/` (Vue, Tailwind, Headless UI; `layouts`, `components/ui`,
-`components/<feature>`, `composables`).
+Layout: `catalog/` (one file per tool), `src/core` (reading the catalog, the
+plane, MongoDB, the project folder), `src/server` (state, actions, HTTP),
+`src/commands`, and the page in `ui/` (Vue, Tailwind, Headless UI; `layouts`,
+`components/ui`, `components/<feature>`, `composables`, and the page's rules
+in `lib`).
 
 ## Development
 
 ```sh
-npm test                    # unit tests, no Docker
+npm test                    # unit tests, every tool file, the page's rules against ui/SPEC.md. No Docker
+npm run test:catalog        # every tool file for real: it starts, becomes ready, answers on its ports
 npm run test:integration    # the provider and the HUD server against real Docker, about a minute
 npm run dev                 # the page with hot reload, talking to a running HUD
 ```
 
-The integration suites build their own planes (`hudit` and `hudui`, on other
-ports, each with its own home) and remove them afterwards, so they are safe to
-run while the real plane is in use. To try a change by hand without touching
-the real plane:
+The Docker suites build their own planes (`hudcat`, `hudit` and `hudui`, on
+other ports, each with its own home) and remove them afterwards, so they are
+safe to run while the real plane is in use. To try a change by hand without
+touching the real plane:
 
 ```sh
 export HUD_HOME=/tmp/hud-lab HUD_PORT=4899
@@ -210,9 +225,11 @@ hud init --plane hudlab --port-offset 900
 hud
 ```
 
+[CONTRIBUTING.md](CONTRIBUTING.md) says where each kind of change starts.
+
 ## Not built yet
 
 A database per project for PostgreSQL (and namespaces for Temporal) through the
 same Compose service, named snapshots and restore from the page, database names
-that follow the git worktree, more tools in the catalog, and starting the HUD
-at login.
+that follow the git worktree, versions that are not whole numbers, buttons of a
+tool's own, and starting the HUD at login.

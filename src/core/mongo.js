@@ -13,40 +13,29 @@ import { basename, dirname, join } from 'node:path';
 import { HudError, tail } from '../utils/errors.js';
 import { run } from '../utils/exec.js';
 import { flush } from '../utils/files.js';
-import { MONGO_MAJORS, MONGO_ROOT_PASSWORD_FILE as ROOT_PASSWORD_FILE } from './catalog.js';
 
 /**
  * Everything hud does inside a shared mongod.
  *
  * All of it runs through `docker exec` with the tools already in the image, so
  * the host needs nothing but Docker. The root password is read from its file
- * inside the container and never crosses to the host. Values that come from a
+ * inside the container (the tool file's `password_file`) and never crosses to
+ * the host. Values that come from a
  * project (names, the project's own password) travel as environment variables,
  * so nothing is spliced into a script and nothing secret sits on a command line.
  */
 
 /** @typedef {import('./catalog.js').Tool} Instance */
 
-export function parseMongoVersion(version) {
-  const match = /^(\d+)(?:\.\d+)*$/.exec(String(version ?? '').trim());
-  const major = match ? Number(match[1]) : Number.NaN;
-  if (!MONGO_MAJORS.includes(major)) {
-    throw new HudError(
-      `mongo version "${version ?? ''}" is not supported; use one of ${MONGO_MAJORS.join(', ')}`,
-    );
-  }
-  return major;
-}
-
 /** The connection string a project uses, from containers and from the host alike. */
 export function connectionString(inst, tenant, password) {
   return `mongodb://${tenant}:${password}@${inst.host}:${inst.port}/${tenant}?replicaSet=${inst.replSet}`;
 }
 
-const ROOT = `--host 127.0.0.1 --port "$HUD_PORT" -u hud -p "$(cat ${ROOT_PASSWORD_FILE})" --authenticationDatabase admin`;
+const ROOT = '--host 127.0.0.1 --port "$HUD_PORT" -u hud -p "$(cat "$HUD_PASSWORD_FILE")" --authenticationDatabase admin';
 
 function inContainer(inst, script, { env = {}, stdin, stdout } = {}) {
-  const vars = { HUD_PORT: String(inst.port), ...env };
+  const vars = { HUD_PORT: String(inst.port), HUD_PASSWORD_FILE: inst.passwordFile, ...env };
   const names = Object.keys(vars).flatMap((name) => ['-e', name]);
   return run('docker', ['exec', '-i', ...names, inst.container, 'bash', '-c', script], {
     env: { ...process.env, ...vars },

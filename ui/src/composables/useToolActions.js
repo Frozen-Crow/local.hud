@@ -44,15 +44,3 @@ export function useToolActions() {
     },
   };
 }
-
-/** What to call the thing that is being done to a tool right now. */
-export const BUSY_WORDS = {
-  start: 'Starting',
-  stop: 'Stopping',
-  restart: 'Restarting',
-  remove: 'Removing',
-  purge: 'Deleting',
-  'create-database': 'Creating database',
-  'save-database': 'Saving',
-  'remove-database': 'Deleting database',
-};

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { parseMongoVersion, connectionString } from '../src/core/mongo.js';
-import { mongoInstance } from '../src/core/catalog.js';
+import { connectionString } from '../src/core/mongo.js';
+import { findTool } from '../src/core/catalog.js';
 import { checkConfig } from '../src/core/plane.js';
 import { HudError } from '../src/utils/errors.js';
 import { accepts, requestServiceConfig } from '../src/utils/protocol.js';
@@ -43,24 +43,8 @@ test('requestServiceConfig gives null when Compose hangs up or stays silent', as
   assert.equal(await reply, null);
 });
 
-test('parseMongoVersion takes a major version in any of the usual spellings', () => {
-  assert.equal(parseMongoVersion('7'), 7);
-  assert.equal(parseMongoVersion('7.0'), 7);
-  assert.equal(parseMongoVersion('8.2.5'), 8);
-  assert.equal(parseMongoVersion(6), 6);
-});
-
-test('parseMongoVersion refuses versions the plane cannot run, naming the ones it can', () => {
-  for (const bad of ['5', '4-xenial', 'latest', '', undefined]) {
-    assert.throws(
-      () => parseMongoVersion(bad),
-      (err) => err instanceof HudError && /6, 7, 8/.test(err.message),
-    );
-  }
-});
-
 test('the connection string names the one host that works from containers and from the Mac', () => {
-  const inst = mongoInstance(checkConfig({}), 7);
+  const inst = findTool(checkConfig({}), 'mongo-7');
   assert.equal(
     connectionString(inst, 'site_a', 'abc123'),
     'mongodb://site_a:abc123@mongo-7.hud.localhost:27107/site_a?replicaSet=hud-mongo-7',

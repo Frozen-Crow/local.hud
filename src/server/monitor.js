@@ -113,7 +113,10 @@ export class Monitor {
         const usage = this.stats.get(tool.container);
         return {
           id: tool.id,
+          // One card per kind: instances of one kind are its versions.
           kind: tool.kind,
+          title: tool.title,
+          version: tool.version,
           name: tool.name,
           group: tool.group,
           summary: tool.summary,
@@ -123,7 +126,9 @@ export class Monitor {
           host: tool.host,
           ports: tool.ports,
           connect: tool.connect,
+          usage: tool.usage,
           hasDatabases: tool.databases,
+          keepsData: tool.volumes.length > 0,
           // With Docker down nothing is known about a tool, which is not the same as it being absent.
           ...(this.docker.ok
             ? describeContainer(this.containers.get(tool.container))
