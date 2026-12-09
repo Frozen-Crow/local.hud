@@ -269,7 +269,8 @@ the tool's file on GitHub, which is where everything on the panel comes from.
   project**: the tool file's `usage`, as a sentence and a `compose.yaml`
   example with a copy button, filled in for the version shown.
 - **Databases.** Only for tools with `projects`. One row per project database:
-  its name and folder, documents, size, and the age and size of its saved
+  its name and folder, how many documents or rows it holds (the tool file's
+  `projects.objects`), size, and the age and size of its saved
   copy. **New database** creates one. **Save** writes a copy into its project
   folder now. The clipboard button copies its connection string. **Delete
   database…**, under ⋯, drops it after you type its name.

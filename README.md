@@ -58,9 +58,10 @@ a choice of what the cards are grouped by.
   data** removes both, after you type the tool's name.
 - The detail panel has the connection details (passwords stay hidden until you
   copy them), a compose example for projects, and the tool's logs.
-- For MongoDB the panel also lists every project database with its size,
-  document count and the age of its saved copy. You can create one, save it
-  into its folder, copy its connection string, or delete it.
+- For MongoDB and PostgreSQL the panel also lists every project database
+  with its size, how many documents or rows it holds and the age of its saved
+  copy. You can create one, save it into its folder, copy its connection
+  string, or delete it.
 - **Activity** shows what was asked of the HUD and how it ended.
 - If Docker is not running the page says so, and on macOS offers to start it.
 
@@ -137,10 +138,12 @@ An agent cannot delete data or read admin passwords: those stay on the page.
 [docs/agents.md](docs/agents.md) has the setup for other agents and the full
 list of what an agent can do.
 
-## A MongoDB database per project
+## A database per project
 
-MongoDB goes one step further. A project declares it as a service, and Docker
-Compose calls `hud` for it on `up`, `stop` and `down`:
+MongoDB and PostgreSQL go one step further: each project gets a database and
+login of its own on the shared server. A project declares the tool as a
+service, and Docker Compose calls `hud` for it on `up`, `stop` and `down`.
+With MongoDB:
 
 ```yaml
 services:
@@ -170,6 +173,14 @@ networks:
 | --- | --- |
 | `up` | Starts that MongoDB if it is not running. Creates the project's database login. Loads `.hud/mongo/current.archive.gz` if the database is empty. Writes `.hud/env`. |
 | `stop`, `down` | Saves the database to `.hud/mongo/current.archive.gz`. |
+
+PostgreSQL works the same way with `engine: postgres`: the project gets
+`<SERVICE>_URL` (add `env: DATABASE_URL` under `options` for that name too)
+and its saved copy is `.hud/postgres/current.dump`.
+
+What hud runs inside each tool to do this is in the tool's own file, in a
+`projects:` section, so another database can get the same treatment from a
+pull request with no code. See [Project databases](catalog/README.md#project-databases).
 
 The database stays on the plane after `down`. The archive is the copy that
 belongs to the project: it survives the plane being destroyed, and it can be
@@ -257,7 +268,7 @@ folder with `HUD_ADOPT=1 docker compose up`.
   `~/.hud/.env` raises MongoDB's cache from 0.5 GB (recreate the tool after).
 
 Layout: `catalog/` (one file per tool), `src/core` (reading the catalog, the
-plane, MongoDB, the project folder), `src/server` (state, actions, HTTP),
+plane, project databases, the project folder), `src/server` (state, actions, HTTP),
 `src/commands`, and the page in `ui/` (Vue, Tailwind, Headless UI; `layouts`,
 `components/ui`, `components/<feature>`, `composables`, and the page's rules
 in `lib`).
@@ -286,8 +297,8 @@ hud
 
 ## Not built yet
 
-A database per project for PostgreSQL (and namespaces for Temporal) through the
-same Compose service, named snapshots and restore from the page, database names
+Namespaces for Temporal and databases per project for the other SQL servers
+through the same Compose service, named snapshots and restore from the page, database names
 that follow the git worktree, two releases of one major version side by side,
 buttons of a tool's own, and starting the HUD at login.
 

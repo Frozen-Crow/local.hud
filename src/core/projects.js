@@ -1,0 +1,201 @@
+import { closeSync, createReadStream, createWriteStream, openSync, readdirSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { HudError } from '../utils/errors.js';
+import { run } from '../utils/exec.js';
+import { flush } from '../utils/files.js';
+
+/**
+ * A database per project, on any tool whose file has a `projects:` section.
+ *
+ * The section supplies seven small scripts (see catalog/README.md, "Project
+ * databases"). hud runs each one inside the tool's own container with
+ * `docker exec`, so the host needs nothing but Docker, and the admin password
+ * is read from its file inside the container and never crosses to the host.
+ * What comes from a project (its database name, its password, its folder)
+ * travels as environment variables, so nothing is spliced into a script and
+ * nothing secret sits on a command line.
+ *
+ * A script that reports something prints one line, `HUD_RESULT <json>`.
+ *
+ * The rules that keep a project's data safe live here, not in the scripts:
+ * an archive is loaded only into an empty database, a failed load empties the
+ * database again, a failed dump never replaces a good archive.
+ */
+
+/** @typedef {import('./catalog.js').Tool} Tool */
+
+/** The names of the scripts every `projects:` section has. */
+export const SCRIPTS = ['provision', 'inspect', 'list', 'remove', 'empty', 'dump', 'restore'];
+
+/** What a script may read from its environment. catalog/README.md lists them. */
+export const SCRIPT_ENV = ['HUD_PORT', 'HUD_HOST', 'HUD_CONTAINER', 'HUD_PASSWORD_FILE', 'HUD_TENANT', 'HUD_TENANT_PASSWORD', 'HUD_DIR', 'HUD_KEY', 'HUD_ADOPT'];
+
+function spec(tool) {
+  if (!tool.projects) throw new HudError(`${tool.name} does not keep a database per project`);
+  return tool.projects;
+}
+
+/** Run one of the tool's scripts in its container. */
+function script(tool, name, env = {}, { stdin, stdout } = {}) {
+  const p = spec(tool);
+  const vars = {
+    HUD_PORT: String(tool.port),
+    HUD_HOST: tool.host,
+    HUD_CONTAINER: tool.container,
+    HUD_PASSWORD_FILE: tool.passwordFile,
+    ...env,
+  };
+  const names = Object.keys(vars).flatMap((key) => ['-e', key]);
+  const body = `${p.prelude ? `${p.prelude}\n` : ''}${p.scripts[name]}`;
+  return run('docker', ['exec', '-i', ...names, tool.container, p.shell, '-c', body], {
+    env: { ...process.env, ...vars },
+    stdin,
+    stdout,
+    timeoutMs: name === 'dump' || name === 'restore' ? undefined : 60_000,
+  });
+}
+
+/** Run a script and return what it reported. */
+async function ask(tool, name, env) {
+  const result = await script(tool, name, env);
+  const line = result.stdout.split('\n').find((l) => l.startsWith('HUD_RESULT '));
+  if (result.code !== 0 || !line) {
+    throw new HudError(`${tool.service} did not answer (${name}): ${failure(result.stderr || result.stdout)}`);
+  }
+  try {
+    return JSON.parse(line.slice('HUD_RESULT '.length));
+  } catch {
+    throw new HudError(`${tool.service} answered ${name} with something that is not JSON`);
+  }
+}
+
+/** Why a script says it failed: the line that names the failure, or its last line. */
+export function failure(output) {
+  const lines = String(output)
+    .split('\n')
+    .map((line) => line.replace(/^\S+\t/, '').trim())
+    .filter(Boolean);
+  const named = lines.find((line) => /^(Failed:|ERROR:|FATAL:|error:)/i.test(line));
+  return (named ?? lines.at(-1) ?? 'it gave no reason').replace(/^Failed:\s*/, '');
+}
+
+const project = ({ tenant, password, key, dir, adopt }) => ({
+  HUD_TENANT: tenant,
+  HUD_TENANT_PASSWORD: password ?? '',
+  HUD_KEY: key ?? '',
+  HUD_DIR: dir ?? '',
+  HUD_ADOPT: adopt ? '1' : '0',
+});
+
+const STATUSES = ['created', 'ok', 'moved', 'reset', 'adopted', 'conflict'];
+
+/**
+ * Create the project's database and login, or check that the existing one
+ * belongs to this project folder (see the ownership rules in catalog/README.md).
+ *
+ * @returns {Promise<{ status: 'created' | 'ok' | 'moved' | 'reset' | 'adopted' | 'conflict', owner: string | null, empty: boolean | null }>}
+ */
+export async function provision(tool, request) {
+  const answer = await ask(tool, 'provision', project(request));
+  if (!STATUSES.includes(answer?.status)) throw new HudError(`${tool.service} answered provision with an unknown status "${answer?.status}"`);
+  return { status: answer.status, owner: answer.owner ?? null, empty: answer.status === 'conflict' ? null : Boolean(answer.empty) };
+}
+
+/** @returns {Promise<{ exists: boolean, owner: string | null, key: string | null, empty: boolean }>} */
+export async function inspect(tool, tenant) {
+  const answer = await ask(tool, 'inspect', project({ tenant }));
+  return { exists: Boolean(answer.exists), owner: answer.owner ?? null, key: answer.key ?? null, empty: Boolean(answer.empty) };
+}
+
+/**
+ * Every project database on a tool, for the HUD.
+ *
+ * @returns {Promise<{ name: string, objects: number, bytes: number, folder: string | null }[]>}
+ */
+export async function list(tool) {
+  const answer = await ask(tool, 'list', {});
+  if (!Array.isArray(answer)) throw new HudError(`${tool.service} answered list with something that is not a list`);
+  return answer
+    .map((db) => ({ name: String(db.name), objects: Number(db.objects) || 0, bytes: Number(db.bytes) || 0, folder: db.folder || null }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Drop a project's database and its login. There is no undo. */
+export async function remove(tool, tenant) {
+  await ask(tool, 'remove', project({ tenant }));
+}
+
+/** The connection string a project uses, from containers and from the host alike. */
+export function connectionString(tool, tenant, password) {
+  return spec(tool).url.replaceAll('{{tenant}}', tenant).replaceAll('{{tenant_password}}', password);
+}
+
+/** Where a project keeps its saved copy of this tool's database. */
+export function archivePath(folder, tool) {
+  return join(folder, tool.kind, spec(tool).archive);
+}
+
+/** The variable names a project gets, for a Compose service with this prefix. */
+export function envNames(tool, prefix) {
+  return spec(tool).env.map((suffix) => `${prefix}_${suffix}`);
+}
+
+/**
+ * Load an archive into the project's database. The caller has checked that
+ * the database is empty.
+ *
+ * If the load fails the database is emptied again, so the next `up` retries
+ * from a clean start. A half-loaded database would otherwise look "not empty"
+ * and never be repaired.
+ */
+export async function load(tool, tenant, archive) {
+  const result = await script(tool, 'restore', project({ tenant }), { stdin: createReadStream(archive) });
+  if (result.code !== 0) {
+    await ask(tool, 'empty', project({ tenant })).catch(() => {});
+    throw new HudError(failure(result.stderr), { hint: 'The database was left empty and the archive was not changed' });
+  }
+}
+
+/**
+ * Dump the project's database into `archive`.
+ *
+ * The dump is written beside the archive and takes its place only after the
+ * script has exited cleanly and the file holds something (and, for a .gz
+ * name, a gzip stream). A failed dump therefore never replaces a good archive.
+ *
+ * @returns {Promise<number>} size of the new archive in bytes
+ */
+export async function save(tool, tenant, archive) {
+  removeLeftovers(archive);
+  const partial = `${archive}.tmp-${process.pid}`;
+  try {
+    const result = await script(tool, 'dump', project({ tenant }), { stdout: createWriteStream(partial, { mode: 0o600 }) });
+    if (result.code !== 0) throw new HudError(`the dump failed: ${failure(result.stderr)}`);
+    if (statSync(partial).size === 0) throw new HudError('the dump wrote nothing');
+    if (archive.endsWith('.gz') && !isGzip(partial)) throw new HudError('the dump is not the gzip stream its name says');
+    flush(partial);
+    renameSync(partial, archive);
+    return statSync(archive).size;
+  } finally {
+    rmSync(partial, { force: true });
+  }
+}
+
+/** Partial dumps left behind by a hud process that was killed mid-save. */
+function removeLeftovers(archive) {
+  const prefix = `${basename(archive)}.tmp-`;
+  for (const name of readdirSync(dirname(archive))) {
+    if (name.startsWith(prefix)) rmSync(join(dirname(archive), name), { force: true });
+  }
+}
+
+function isGzip(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const magic = Buffer.alloc(2);
+    return readSync(fd, magic, 0, 2, 0) === 2 && magic[0] === 0x1f && magic[1] === 0x8b;
+  } finally {
+    closeSync(fd);
+  }
+}
+

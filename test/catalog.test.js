@@ -61,6 +61,15 @@ const full = () => ({
 
 const TAXONOMY = readFileSync(join(CATALOG_DIR, 'taxonomy.yaml'), 'utf8');
 
+/** The smallest `projects:` section: what a tool needs to give each project a database. */
+const projectsSection = () => ({
+  objects: 'rows',
+  archive: 'current.dump',
+  env: ['URL'],
+  url: 'demo://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}',
+  scripts: Object.fromEntries(['provision', 'inspect', 'list', 'remove', 'empty', 'dump', 'restore'].map((name) => [name, `echo ${name}`])),
+});
+
 /** A folder of tool files with the shipped taxonomy, for the rules that are about more than one file. */
 function withCatalog(files, run) {
   const dir = mkdtempSync(join(tmpdir(), 'hud-catalog-'));
@@ -184,7 +193,18 @@ test('a problem in a tool file is reported with the file name and what to do', (
     [(d) => (d.volumes = ['/data']), /"volumes" must be "name: \/path\/in\/container"/],
     [(d) => (d.volumes = { data: 'data' }), /volume "data" must be mounted at an absolute path/],
     [(d) => (d.password_file = 'password'), /"password_file" must be an absolute path/],
-    [(d) => (d.projects = 'postgres'), /"projects" can only be one of: mongo/],
+    [(d) => (d.projects = 'postgres'), /"projects" must be a mapping/],
+    [(d) => (d.projects = { ...projectsSection(), engine: 'x' }), /"projects" has an unknown field "engine"/],
+    [(d) => (d.projects = { ...projectsSection(), objects: 'Rows!' }), /"projects\.objects" is what its databases hold/],
+    [(d) => (d.projects = { ...projectsSection(), archive: '../escape' }), /"projects\.archive" is a file name/],
+    [(d) => (d.projects = { ...projectsSection(), env: ['url'] }), /"projects\.env" lists the endings/],
+    [(d) => (d.projects = { ...projectsSection(), url: 'demo://{{host}}' }), /must use \{\{tenant\}\} and \{\{tenant_password\}\}/],
+    [(d) => (d.projects = { ...projectsSection(), url: 'demo://{{tenant}}:{{tenant_password}}@{{host}}?admin={{password}}' }), /cannot use \{\{password\}\}: a project gets its own login/],
+    [(d) => (d.projects = { ...projectsSection(), url: 'demo://{{tenant}}:{{tenant_password}}@{{nope}}' }), /unknown placeholder \{\{nope\}\} in "projects\.url"/],
+    [(d) => (d.projects = { ...projectsSection(), shell: 'zsh' }), /"projects\.shell" is bash or sh/],
+    [(d) => (d.projects = { ...projectsSection(), reserved: ['Admin'] }), /"projects\.reserved" lists database names/],
+    [(d) => { const p = projectsSection(); delete p.scripts.dump; d.projects = p; }, /"projects\.scripts\.dump" is missing\. Every one of these is needed: provision, inspect, list, remove, empty, dump, restore/],
+    [(d) => { const p = projectsSection(); p.scripts.backup = 'x'; d.projects = p; }, /"projects\.scripts" has an unknown script "backup"/],
 
     [(d) => (d.service = ['demo']), /"service" must be a mapping/],
     [(d) => (d.service.image = 'other:1'), /remove "image" from "service"/],
@@ -246,7 +266,12 @@ test('a problem in a tool file is reported with the file name and what to do', (
 test('a version cannot be used in a tool that has none, and a tool that keeps project databases needs a login', () => {
   const unversioned = { ...minimal(), image: 'demo:{{version}}' };
   assert.throws(() => checkDefinition('demo', unversioned), /unknown placeholder \{\{version\}\}/);
-  assert.throws(() => checkDefinition('demo', { ...minimal(), projects: 'mongo' }), /"projects" needs "password_file"/);
+  assert.throws(() => checkDefinition('demo', { ...minimal(), projects: projectsSection() }), /"projects" needs "password_file"/);
+  // With one, the section is taken as it is written.
+  const ok = checkDefinition('demo', { ...full(), projects: projectsSection() });
+  assert.equal(ok.projects.shell, 'sh');
+  assert.deepEqual(ok.projects.env, ['URL']);
+  assert.deepEqual(Object.keys(ok.projects.scripts), ['provision', 'inspect', 'list', 'remove', 'empty', 'dump', 'restore']);
 });
 
 test('the file name is the name projects and addresses use, so it is kept simple', () => {
@@ -482,4 +507,18 @@ test('catalog/README.md describes every field and placeholder, and nothing that 
   // What a tool file may set on its service is listed word for word.
   for (const key of SERVICE_KEYS) assert.ok(readme.includes(`\`${key}\``), `catalog/README.md names "${key}"`);
   assert.deepEqual(column('Placeholders').sort(), [...PLACEHOLDERS.map((name) => `{{${name}}}`), '{{ports.<name>}}'].sort());
+});
+
+test('a tool with a projects section gives each project its own database, with the url filled in but for the project', () => {
+  withCatalog({ 'demo.yaml': yamlOf({ ...full(), projects: projectsSection() }) }, (dir) => {
+    const [three] = catalog(real, dir);
+    assert.equal(three.databases, true);
+    assert.equal(three.projects.url, 'demo://{{tenant}}:{{tenant_password}}@demo-3.hud.localhost:20003/{{tenant}}');
+    assert.deepEqual(three.projects.reserved, []);
+  });
+  for (const kind of ['mongo', 'postgres']) {
+    const tool = catalog(real).find((t) => t.kind === kind);
+    assert.ok(tool.projects, `${kind} keeps a database per project`);
+    assert.match(tool.projects.url, /\{\{tenant\}\}.*\{\{tenant_password\}\}|\{\{tenant_password\}\}.*\{\{tenant\}\}/);
+  }
 });

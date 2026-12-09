@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import { HudError } from './errors.js';
 
-const RESERVED = new Set(['admin', 'local', 'config']);
-const MAX_LENGTH = 63; // MongoDB's limit for a database name.
+const MAX_LENGTH = 63; // PostgreSQL's and MongoDB's limit for a database name.
 
 /**
  * The database (and login) name for a Compose project.
@@ -10,12 +9,12 @@ const MAX_LENGTH = 63; // MongoDB's limit for a database name.
  * Only lowercase letters, digits and underscores survive, so the name is valid
  * in every engine hud will serve and reads cleanly in a connection string.
  */
-export function tenantName(project) {
+export function tenantName(project, reserved = ['admin', 'local', 'config']) {
   let name = String(project ?? '')
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, '_');
   if (!name) throw new HudError('Compose did not pass a project name');
-  if (RESERVED.has(name)) name = `${name}_app`;
+  if (reserved.includes(name)) name = `${name}_app`;
   if (name.length > MAX_LENGTH) {
     const digest = createHash('sha256').update(String(project)).digest('hex').slice(0, 8);
     name = `${name.slice(0, MAX_LENGTH - 9)}_${digest}`;

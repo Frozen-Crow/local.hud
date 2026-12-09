@@ -1,8 +1,7 @@
 import { statSync } from 'node:fs';
 import { catalog, readCatalog } from '../core/catalog.js';
-import * as mongo from '../core/mongo.js';
+import * as projects from '../core/projects.js';
 import { ensureNetwork, withPlaneLock, writePlaneFile } from '../core/plane.js';
-import { archivePath } from '../core/project.js';
 import { lastSync, repository } from '../core/sync.js';
 import { tail } from '../utils/errors.js';
 import { run } from '../utils/exec.js';
@@ -151,6 +150,8 @@ export class Monitor {
           connect: tool.connect,
           usage: tool.usage,
           hasDatabases: tool.databases,
+          // What a project's database holds, for the Databases tab: documents, rows.
+          databaseObjects: tool.projects?.objects ?? null,
           keepsData: tool.volumes.length > 0,
           // With Docker down nothing is known about a tool, which is not the same as it being absent.
           ...(this.docker.ok
@@ -308,9 +309,9 @@ export class Monitor {
         .filter((tool) => tool.databases && describeContainer(this.containers.get(tool.container)).state === 'running')
         .map(async (tool) => {
           try {
-            databases[tool.id] = (await mongo.listDatabases(tool)).map((db) => ({
+            databases[tool.id] = (await projects.list(tool)).map((db) => ({
               ...db,
-              ...savedCopy(db.folder),
+              ...savedCopy(db.folder, tool),
             }));
           } catch {
             databases[tool.id] = this.databases[tool.id] ?? [];
@@ -322,10 +323,10 @@ export class Monitor {
 }
 
 /** When and how large the project's own copy of a database is, if it has one. */
-function savedCopy(folder) {
+function savedCopy(folder, tool) {
   if (!folder) return { savedAt: null, savedBytes: null };
   try {
-    const stat = statSync(archivePath(folder, 'mongo'));
+    const stat = statSync(projects.archivePath(folder, tool));
     return { savedAt: stat.mtimeMs, savedBytes: stat.size };
   } catch {
     return { savedAt: null, savedBytes: null };

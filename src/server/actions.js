@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { SECRET, findTool, reloadCatalog } from '../core/catalog.js';
-import * as mongo from '../core/mongo.js';
+import * as projects from '../core/projects.js';
 import { containerState, ensureInstance, planeCompose, withPlaneLock } from '../core/plane.js';
 import * as project from '../core/project.js';
 import { describeSync, syncCatalog as downloadCatalog } from '../core/sync.js';
@@ -177,10 +177,9 @@ export function startDocker(ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// Project databases (MongoDB)
+// Project databases, on any tool with a projects: section
 // ---------------------------------------------------------------------------
 
-const RESERVED = new Set(['admin', 'local', 'config']);
 
 function databaseTool(ctx, id) {
   const t = tool(ctx, id);
@@ -188,8 +187,8 @@ function databaseTool(ctx, id) {
   return t;
 }
 
-function databaseName(name) {
-  if (!/^[a-z0-9_]{1,63}$/.test(String(name)) || RESERVED.has(name)) {
+function databaseName(t, name) {
+  if (!/^[a-z0-9_]{1,63}$/.test(String(name)) || t.projects.reserved.includes(name)) {
     throw new HudError(
       `"${name}" cannot be a database name. Use lowercase letters, digits and underscores (at most 63)`,
     );
@@ -203,7 +202,7 @@ async function requireRunning(t) {
 
 /** The folder a database was created for, as its login records it. */
 async function folderOf(t, name) {
-  const found = (await mongo.listDatabases(t)).find((db) => db.name === name);
+  const found = (await projects.list(t)).find((db) => db.name === name);
   if (!found) throw new HudError(`there is no database "${name}" on ${t.name}`);
   return found.folder;
 }
@@ -216,7 +215,7 @@ async function folderOf(t, name) {
  */
 export function createDatabase(ctx, id, { name, folder } = {}) {
   const t = databaseTool(ctx, id);
-  const tenant = databaseName(name);
+  const tenant = databaseName(t, name);
   let path = folder ? String(folder).trim().replace(/^~(?=$|\/)/, homedir()) : join(ctx.home, 'databases', tenant);
   if (!isAbsolute(path)) throw new HudError('give the folder as a full path, for example ~/Projects/site-a/.hud');
   path = resolve(path);
@@ -225,16 +224,16 @@ export function createDatabase(ctx, id, { name, folder } = {}) {
     await requireRunning(t);
     const dir = project.openFolder(path);
     return withLock(project.lockFile(dir), async () => {
-      const password = project.readTenant(dir, 'mongo')?.password ?? project.newPassword();
-      project.writeTenant(dir, 'mongo', { database: tenant, username: tenant, password, instance: t.service });
-      const login = await mongo.provision(t, { tenant, password, key: project.keyOf(password), dir });
+      const password = project.readTenant(dir, t.kind)?.password ?? project.newPassword();
+      project.writeTenant(dir, t.kind, { database: tenant, username: tenant, password, instance: t.service });
+      const login = await projects.provision(t, { tenant, password, key: project.keyOf(password), dir });
       if (login.status === 'conflict') {
         throw new HudError(
           `database ${tenant} already exists on ${t.name}${login.owner ? ` and belongs to ${shown(login.owner)}` : ''}`,
         );
       }
-      const uri = mongo.connectionString(t, tenant, password);
-      project.updateEnvFile(dir, { MONGODB_URI: uri, MONGODB_URL: uri });
+      const uri = projects.connectionString(t, tenant, password);
+      project.updateEnvFile(dir, Object.fromEntries(projects.envNames(t, t.kind.toUpperCase()).map((name) => [name, uri])));
       return `Created. Its connection string is in ${shown(join(dir, 'env'))}`;
     });
   });
@@ -243,17 +242,17 @@ export function createDatabase(ctx, id, { name, folder } = {}) {
 /** Save a database into its folder now, by the same rules as `docker compose down`. */
 export function saveDatabase(ctx, id, name) {
   const t = databaseTool(ctx, id);
-  const tenant = databaseName(name);
+  const tenant = databaseName(t, name);
   return ctx.jobs.start({ tool: t.id, action: 'save-database', title: `Save database ${tenant}` }, async () => {
     await requireRunning(t);
     const folder = await folderOf(t, tenant);
     if (!folder) throw new HudError(`database ${tenant} was not created by hud, so it has no folder to save into`);
     if (!existsSync(folder)) throw new HudError(`the folder this database belongs to is gone: ${shown(folder)}`);
     return withLock(project.lockFile(folder), async () => {
-      const state = await mongo.inspect(t, tenant);
-      if (state.collections === 0) throw new HudError(`database ${tenant} is empty; there is nothing to save`);
-      const archive = project.archivePath(folder, 'mongo');
-      const bytes = await mongo.save(t, tenant, archive);
+      const state = await projects.inspect(t, tenant);
+      if (state.empty) throw new HudError(`database ${tenant} is empty; there is nothing to save`);
+      const archive = projects.archivePath(folder, t);
+      const bytes = await projects.save(t, tenant, archive);
       return `Saved ${humanSize(bytes)} to ${shown(archive)}`;
     });
   });
@@ -262,11 +261,11 @@ export function saveDatabase(ctx, id, name) {
 /** Drop a database and its login. The saved copy in the project folder is not touched. */
 export function removeDatabase(ctx, id, name) {
   const t = databaseTool(ctx, id);
-  const tenant = databaseName(name);
+  const tenant = databaseName(t, name);
   return ctx.jobs.start({ tool: t.id, action: 'remove-database', title: `Delete database ${tenant}` }, async () => {
     await requireRunning(t);
     await folderOf(t, tenant); // refuses a name that is not there
-    await mongo.removeDatabase(t, tenant);
+    await projects.remove(t, tenant);
     return 'Deleted from the server. A saved copy in the project folder, if any, is untouched';
   });
 }
@@ -274,10 +273,10 @@ export function removeDatabase(ctx, id, name) {
 /** The connection string of a database, if its folder is on this machine. */
 export async function databaseUri(ctx, id, name) {
   const t = databaseTool(ctx, id);
-  const tenant = databaseName(name);
+  const tenant = databaseName(t, name);
   await requireRunning(t);
   const folder = await folderOf(t, tenant);
-  const login = folder ? project.readTenant(folder, 'mongo') : null;
+  const login = folder ? project.readTenant(folder, t.kind) : null;
   if (!login) {
     throw new HudError(
       folder
@@ -285,5 +284,5 @@ export async function databaseUri(ctx, id, name) {
         : `database ${tenant} was not created by hud, so hud has no login for it`,
     );
   }
-  return mongo.connectionString(t, tenant, login.password);
+  return projects.connectionString(t, tenant, login.password);
 }

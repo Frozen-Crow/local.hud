@@ -17,7 +17,7 @@
     "build": "vite build ui",
     "prepare": "npm run build",
     "test": "node --test",
-    "test:integration": "HUD_IT=1 node --test test/integration.test.js test/hud.integration.test.js",
+    "test:integration": "HUD_IT=1 node --test test/integration.test.js test/hud.integration.test.js test/projects.integration.test.js",
     "test:catalog": "HUD_IT=1 node --test test/catalog.integration.test.js"
   },
   "files": [

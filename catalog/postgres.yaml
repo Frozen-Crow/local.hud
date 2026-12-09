@@ -52,10 +52,155 @@ connect:
     value: "postgres://hud:{{password}}@{{host}}:{{port}}/hud"
     secret: true
 
-# The variables a project sets. The HUD shows them inside a compose example.
+# A project declares PostgreSQL as a Compose service and gets its own database.
 usage:
   intro: >-
-    Copy the URL above (it carries the password) into the project environment,
-    and put the service on the shared network.
-  environment:
-    DATABASE_URL: "${DATABASE_URL}"
+    Declare it as a service. Docker Compose then gives the project its own
+    database and login on every up, and saves it into the project folder on down.
+  compose: |
+    services:
+      api:
+        depends_on: [postgres]          # receives POSTGRES_URL and DATABASE_URL
+        env_file:
+          - path: .hud/env
+            required: false
+        networks: [default, {{plane}}]
+
+      postgres:
+        provider:
+          type: hud
+          options:
+            engine: postgres
+            version: "{{version}}"
+            env: DATABASE_URL
+        volumes:
+          - ./.hud:/hud                 # the project's data folder
+
+    networks:
+      {{plane}}:
+        external: true
+
+# ---- A database per project ---------------------------------------------------
+# What hud runs inside the container to give each project its own database and
+# login (see "Project databases" in catalog/README.md).
+projects:
+  objects: rows
+  archive: current.dump
+  env: [URL]
+  url: "postgres://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}"
+  reserved: [postgres, template0, template1]
+  # The alpine image has no bash.
+  shell: sh
+  prelude: |
+    export PGPASSWORD="$(cat "$HUD_PASSWORD_FILE")"
+    # psql as the admin, on database $1 (postgres if left out), reading SQL from
+    # stdin. The project's name, password and note are psql variables, so they
+    # are quoted by psql and never spliced into the SQL.
+    sql() {
+      psql -X -q -t -A -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$HUD_PORT" -U hud -d "${1:-postgres}" \
+        -v tenant="$HUD_TENANT" -v pw="$HUD_TENANT_PASSWORD" \
+        -v note="${HUD_NOTE:-hud key=$HUD_KEY dir=$HUD_DIR}"
+    }
+    # A value as a JSON string, or null when it is empty.
+    json() {
+      if [ -z "$1" ]; then printf null; else printf '"%s"' "$(printf %s "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; fi
+    }
+    # hud keeps who owns a database in its comment: "hud key=<key> dir=<folder>".
+    note_of() {
+      echo "SELECT coalesce(shobj_description(oid, 'pg_database'), '') FROM pg_database WHERE datname = :'tenant';" | sql
+    }
+    key_in() { printf %s "$1" | sed -n 's/^hud key=\([0-9a-f]*\) dir=.*$/\1/p'; }
+    dir_in() { case "$1" in "hud key="*) printf %s "${1#* dir=}" ;; esac; }
+    has_role() { echo "SELECT 1 FROM pg_roles WHERE rolname = :'tenant';" | sql; }
+    has_db() { echo "SELECT 1 FROM pg_database WHERE datname = :'tenant';" | sql; }
+    # true when the project's database has no tables of its own.
+    is_empty() {
+      n=$(echo "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema');" | sql "$HUD_TENANT")
+      if [ "$n" = 0 ]; then echo true; else echo false; fi
+    }
+    # The login and the database, made or taken over, with this project's note.
+    # Only the login can connect to its database.
+    take() {
+      [ -n "$(has_role)" ] || echo 'CREATE ROLE :"tenant";' | sql
+      echo "ALTER ROLE :\"tenant\" LOGIN PASSWORD :'pw';" | sql
+      [ -n "$(has_db)" ] || echo 'CREATE DATABASE :"tenant" OWNER :"tenant";' | sql
+      sql <<'SQL'
+    ALTER DATABASE :"tenant" OWNER TO :"tenant";
+    REVOKE ALL ON DATABASE :"tenant" FROM PUBLIC;
+    COMMENT ON DATABASE :"tenant" IS :'note';
+    SQL
+    }
+  scripts:
+    provision: |
+      owner=""
+      if [ -z "$(has_role)" ] && [ -z "$(has_db)" ]; then
+        take
+        status=created
+      else
+        note=$(note_of)
+        key=$(key_in "$note")
+        owner=$(dir_in "$note")
+        if [ -n "$key" ] && [ "$key" = "$HUD_KEY" ] && [ "$owner" = "$HUD_DIR" ]; then
+          status=ok
+        elif [ -n "$key" ] && [ "$key" = "$HUD_KEY" ]; then
+          echo "COMMENT ON DATABASE :\"tenant\" IS :'note';" | sql
+          status=moved
+        elif [ -n "$owner" ] && [ "$owner" = "$HUD_DIR" ]; then
+          take
+          status=reset
+        elif [ "$HUD_ADOPT" = 1 ]; then
+          take
+          status=adopted
+        else
+          status=conflict
+        fi
+      fi
+      empty=null
+      [ "$status" = conflict ] || empty=$(is_empty)
+      echo "HUD_RESULT {\"status\":\"$status\",\"owner\":$(json "$owner"),\"empty\":$empty}"
+    inspect: |
+      exists=false
+      empty=true
+      if [ -n "$(has_role)" ] && [ -n "$(has_db)" ]; then
+        exists=true
+        empty=$(is_empty)
+      fi
+      note=$(note_of)
+      echo "HUD_RESULT {\"exists\":$exists,\"owner\":$(json "$(dir_in "$note")"),\"key\":$(json "$(key_in "$note")"),\"empty\":$empty}"
+    # Row counts are PostgreSQL's own estimates, which is what a list needs.
+    list: |
+      echo "SELECT datname, pg_database_size(oid), coalesce(shobj_description(oid, 'pg_database'), '')
+            FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY 1;" | sql | {
+        first=1
+        printf 'HUD_RESULT ['
+        while IFS='|' read -r name bytes note; do
+          rows=$(echo "SELECT coalesce(sum(n_live_tup), 0) FROM pg_stat_user_tables;" | sql "$name")
+          [ "$first" = 1 ] || printf ,
+          first=0
+          printf '{"name":%s,"objects":%s,"bytes":%s,"folder":%s}' "$(json "$name")" "${rows:-0}" "$bytes" "$(json "$(dir_in "$note")")"
+        done
+        echo ']'
+      }
+    remove: |
+      sql <<'SQL'
+      DROP DATABASE IF EXISTS :"tenant" WITH (FORCE);
+      DROP ROLE IF EXISTS :"tenant";
+      SQL
+      echo 'HUD_RESULT {}'
+    # Drop the data and keep the login, and who owns it.
+    empty: |
+      HUD_NOTE=$(note_of)
+      export HUD_NOTE
+      sql <<'SQL'
+      DROP DATABASE IF EXISTS :"tenant" WITH (FORCE);
+      CREATE DATABASE :"tenant" OWNER :"tenant";
+      REVOKE ALL ON DATABASE :"tenant" FROM PUBLIC;
+      COMMENT ON DATABASE :"tenant" IS :'note';
+      SQL
+      echo 'HUD_RESULT {}'
+    dump: |
+      exec pg_dump -h 127.0.0.1 -p "$HUD_PORT" -U hud --format=custom --no-owner --no-privileges "$HUD_TENANT"
+    # Everything restored belongs to the project's own login.
+    restore: |
+      exec pg_restore -h 127.0.0.1 -p "$HUD_PORT" -U hud --no-owner --no-privileges --role="$HUD_TENANT" \
+        --exit-on-error -d "$HUD_TENANT"

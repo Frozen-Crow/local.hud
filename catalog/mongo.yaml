@@ -28,9 +28,6 @@ volumes:
 # this file when someone copies the admin URL.
 password_file: /data/configdb/hud-root-password
 
-# hud can give each project its own database on this tool. That adds the
-# Databases button and tab.
-projects: mongo
 
 service:
   environment:
@@ -93,3 +90,101 @@ usage:
     networks:
       {{plane}}:
         external: true
+
+# ---- A database per project ---------------------------------------------------
+# What hud runs inside the container to give each project its own database and
+# login (see "Project databases" in catalog/README.md). This section adds the
+# Databases button and tab, and lets a project declare MongoDB as a Compose
+# service with `provider: { type: hud, options: { engine: mongo } }`.
+projects:
+  objects: documents
+  archive: current.archive.gz
+  env: [URI, URL]
+  url: "mongodb://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}?replicaSet={{container}}"
+  reserved: [admin, local, config]
+  shell: bash
+  # Every script signs in as the root user with the password the tool
+  # generated, and asks mongosh to run some JavaScript.
+  prelude: |
+    js() {
+      mongosh --quiet --host 127.0.0.1 --port "$HUD_PORT" -u hud -p "$(cat "$HUD_PASSWORD_FILE")" \
+        --authenticationDatabase admin --eval "$1"
+    }
+    root() { echo --host 127.0.0.1 --port "$HUD_PORT" -u hud -p "$(cat "$HUD_PASSWORD_FILE")" --authenticationDatabase admin; }
+  scripts:
+    # The login records the folder it was made for and a fingerprint of its
+    # password, in its customData.
+    provision: |
+      js "$(cat <<'JS'
+      const env = process.env;
+      const name = env.HUD_TENANT, pwd = env.HUD_TENANT_PASSWORD;
+      const hud = { dir: env.HUD_DIR, key: env.HUD_KEY };
+      const database = db.getSiblingDB(name);
+      const user = database.getUser(name);
+      let status, owner = null;
+      if (!user) {
+        database.createUser({ user: name, pwd, roles: [{ role: 'dbOwner', db: name }], customData: { hud } });
+        status = 'created';
+      } else {
+        const current = (user.customData && user.customData.hud) || {};
+        owner = current.dir || null;
+        const sameKey = current.key === hud.key, sameDir = current.dir === hud.dir;
+        if (sameKey && sameDir) status = 'ok';
+        else if (sameKey) { database.updateUser(name, { customData: { hud } }); status = 'moved'; }
+        else if (sameDir || env.HUD_ADOPT === '1') { database.updateUser(name, { pwd, customData: { hud } }); status = sameDir ? 'reset' : 'adopted'; }
+        else status = 'conflict';
+      }
+      const empty = database.getCollectionNames().filter((n) => !n.startsWith('system.')).length === 0;
+      print('HUD_RESULT ' + JSON.stringify({ status, owner, empty }));
+      JS
+      )"
+    inspect: |
+      js "$(cat <<'JS'
+      const name = process.env.HUD_TENANT;
+      const database = db.getSiblingDB(name);
+      const user = database.getUser(name);
+      const hud = (user && user.customData && user.customData.hud) || {};
+      const empty = database.getCollectionNames().filter((n) => !n.startsWith('system.')).length === 0;
+      print('HUD_RESULT ' + JSON.stringify({ exists: !!user, owner: hud.dir || null, key: hud.key || null, empty }));
+      JS
+      )"
+    list: |
+      js "$(cat <<'JS'
+      const system = ['admin', 'local', 'config'];
+      const logins = new Map();
+      for (const u of db.getSiblingDB('admin').system.users.find({}, { user: 1, db: 1, customData: 1 }).toArray()) {
+        if (u.user === u.db && !system.includes(u.db)) logins.set(u.db, (u.customData && u.customData.hud) || {});
+      }
+      const out = [];
+      const describe = (name, bytes) => {
+        const hud = logins.get(name);
+        out.push({ name, objects: Number(db.getSiblingDB(name).stats().objects), bytes, folder: (hud && hud.dir) || null });
+      };
+      const listed = db.adminCommand({ listDatabases: 1 }).databases.filter((d) => !system.includes(d.name));
+      for (const d of listed) describe(d.name, Number(d.sizeOnDisk));
+      // A database with a login but no data yet is not in listDatabases.
+      for (const name of logins.keys()) if (!listed.some((d) => d.name === name)) describe(name, 0);
+      print('HUD_RESULT ' + JSON.stringify(out));
+      JS
+      )"
+    remove: |
+      js "$(cat <<'JS'
+      const name = process.env.HUD_TENANT;
+      const database = db.getSiblingDB(name);
+      database.dropDatabase();
+      if (database.getUser(name)) database.dropUser(name);
+      print('HUD_RESULT {}');
+      JS
+      )"
+    empty: |
+      js "$(cat <<'JS'
+      db.getSiblingDB(process.env.HUD_TENANT).dropDatabase();
+      print('HUD_RESULT {}');
+      JS
+      )"
+    dump: |
+      exec mongodump $(root) --db "$HUD_TENANT" --archive --gzip
+    # The archive's collections land in this project's database whatever
+    # database they were dumped from, so a copy survives a renamed project.
+    restore: |
+      exec mongorestore $(root) --archive --gzip --nsFrom '$db$.$coll$' --nsTo "$HUD_TENANT.\$coll\$"

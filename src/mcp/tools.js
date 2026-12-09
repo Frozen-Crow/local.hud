@@ -8,7 +8,7 @@ import { HudError } from '../utils/errors.js';
  * a person in the HUD on purpose:
  * - deleting data (a tool with its volumes, or a database), which cannot be undone;
  * - reading a tool's admin password. Projects get their own logins instead:
- *   a MongoDB database through Docker Compose, or create_database.
+ *   a database through Docker Compose, or create_database.
  */
 
 const UP = new Set(['starting', 'running', 'unhealthy']);
@@ -257,7 +257,7 @@ export function hudTools(hud) {
     tool(
       'list_databases',
       'List project databases',
-      'The project databases on a MongoDB version: names, the project folder each belongs to, size, and when it was last saved into that folder.',
+      'The project databases on a tool that keeps one per project (MongoDB, PostgreSQL): names, the project folder each belongs to, size, and when it was last saved into that folder.',
       TOOL_REF,
       ['tool'],
       { readOnlyHint: true },
@@ -269,7 +269,7 @@ export function hudTools(hud) {
         const databases = state.databases?.[t.id] ?? [];
         if (databases.length === 0) return `${t.name} has no project databases yet.`;
         return databases
-          .map((db) => `${db.name}: ${db.documents} documents, ${Math.round(db.sizeOnDisk / 1024)} KB, folder ${db.folder ?? 'none (not made by hud)'}, ${db.savedAt ? `saved ${new Date(db.savedAt).toISOString()}` : 'never saved'}`)
+          .map((db) => `${db.name}: ${db.objects} ${t.databaseObjects ?? 'objects'}, ${Math.round(db.bytes / 1024)} KB, folder ${db.folder ?? 'none (not made by hud)'}, ${db.savedAt ? `saved ${new Date(db.savedAt).toISOString()}` : 'never saved'}`)
           .join('\n');
       },
     ),
@@ -277,7 +277,7 @@ export function hudTools(hud) {
     tool(
       'create_database',
       'Create a project database',
-      'Create a database and its own login on a running MongoDB version, for a project folder. The connection string is written to <folder>/env (a .hud folder, as Docker Compose projects use), never returned here.',
+      'Create a database and its own login, for a project folder, on a running tool that keeps one per project (MongoDB, PostgreSQL). The connection string is written to <folder>/env (a .hud folder, as Docker Compose projects use), never returned here.',
       {
         ...TOOL_REF,
         name: { type: 'string', pattern: '^[a-z0-9_]{1,63}$', description: 'Database name: lowercase letters, digits, underscores' },

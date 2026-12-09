@@ -16,9 +16,9 @@ import { writeFileAtomic } from '../utils/files.js';
  *   .hud/
  *   ├── .gitignore               keeps the whole folder out of git
  *   ├── env                      connection strings for apps run on the host
- *   └── mongo/
+ *   └── <tool>/                  one folder per tool the project has a database on
  *       ├── tenant.json          this project's database login
- *       └── current.archive.gz   the last saved dump
+ *       └── current.archive.gz   the last saved copy (its name comes from the tool file)
  */
 
 const GITIGNORE = '# Local dev data and credentials written by hud. Keep them out of git.\n*\n';
@@ -37,7 +37,6 @@ export function openFolder(path) {
 }
 
 export const lockFile = (folder) => join(folder, '.lock');
-export const archivePath = (folder, engine) => join(folder, engine, 'current.archive.gz');
 const tenantFile = (folder, engine) => join(folder, engine, 'tenant.json');
 
 /** True when the file exists and is not empty. */

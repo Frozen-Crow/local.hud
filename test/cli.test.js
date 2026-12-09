@@ -60,12 +60,13 @@ test('metadata declares the options for every command Compose will call', () => 
   }
 });
 
-test('up refuses an engine it does not provide', () => {
-  const result = provider('up', ['--engine=postgres', '--version=16']);
+test('up refuses an engine whose tool file gives projects no database of their own', () => {
+  const result = provider('up', ['--engine=redis', '--version=7']);
   assert.equal(result.status, 1);
   assert.deepEqual(result.messages, [
-    { type: 'error', message: 'hud: engine "postgres" is not supported yet (supported: mongo)' },
+    { type: 'error', message: 'hud: engine "redis" cannot give a project its own database (it can on: mongo, postgres)' },
   ]);
+  assert.match(provider('up', ['--engine=oracle', '--version=1']).messages[0].message, /engine "oracle" cannot give/);
 });
 
 test('up refuses a version the plane cannot run', () => {
@@ -101,7 +102,7 @@ test('down never blocks the teardown: a problem is a warning and exit code 0', (
 
 test('stdout carries nothing but protocol messages', () => {
   const runs = [
-    provider('up', ['--engine=postgres', '--version=16']),
+    provider('up', ['--engine=redis', '--version=7']),
     provider('up', ['--engine=mongo', '--version=7']),
     provider('down', ['--engine=mongo', '--version=7']),
     hud(['compose', 'bogus']),

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import { HudError } from '../utils/errors.js';
 import { isEnvName } from '../utils/names.js';
+import { SCRIPTS } from './projects.js';
 
 /**
  * The catalog: every dev tool the plane can run.
@@ -63,6 +64,7 @@ import { isEnvName } from '../utils/names.js';
  * @property {{ label: string, value: string, link?: boolean, secret?: boolean }[]} connect
  * @property {{ intro: string, compose: string } | null} usage  how a project uses it
  * @property {boolean} databases         true when projects get their own database on it
+ * @property {Projects | null} projects  how it gives each project a database, when it does
  * @property {string | null} passwordFile  where the instance keeps the password it generated
  * @property {string} replSet            the replica set name a mongo instance uses
  * @property {Record<string, unknown>} compose  its Compose service
@@ -73,8 +75,20 @@ export const CATALOG_DIR = fileURLToPath(new URL('../../catalog', import.meta.ur
 /** Shown in place of a password until the HUD is asked to reveal it. */
 export const SECRET = '********';
 
-/** The engines hud can give each project its own database on (`projects:` in a file). */
-export const PROJECT_ENGINES = ['mongo'];
+/**
+ * @typedef {object} Projects  the `projects:` section, checked (catalog/README.md, "Project databases")
+ * @property {string} objects            what its databases hold, plural: documents, rows
+ * @property {string} archive            the saved copy's file name, in .hud/<kind>/
+ * @property {string[]} env              suffixes for the variables a project gets: [URI, URL]
+ * @property {string} url                the project's connection string, filled in but for {{tenant}} and {{tenant_password}}
+ * @property {string[]} reserved         names its own server uses, which a project's database must not take
+ * @property {'bash' | 'sh'} shell
+ * @property {string | null} prelude     shared by every script
+ * @property {Record<string, string>} scripts
+ */
+
+/** The fields of a `projects:` section. */
+export const PROJECT_FIELDS = ['objects', 'archive', 'env', 'url', 'reserved', 'shell', 'prelude', 'scripts'];
 
 /** Every field a tool file can have. catalog/README.md documents each one. */
 export const FIELDS = [
@@ -290,12 +304,7 @@ export function checkDefinition(kind, raw, taxonomy = shippedTaxonomy()) {
   if (raw.password_file !== undefined && (!isText(raw.password_file) || !raw.password_file.startsWith('/'))) {
     fail('"password_file" must be an absolute path inside the container');
   }
-  if (raw.projects !== undefined && !PROJECT_ENGINES.includes(raw.projects)) {
-    fail(`"projects" can only be one of: ${PROJECT_ENGINES.join(', ')}`);
-  }
-  if (raw.projects !== undefined && raw.password_file === undefined) {
-    fail('"projects" needs "password_file": hud signs in with it to create each project\'s database');
-  }
+  const projects = raw.projects === undefined ? null : checkProjects(raw.projects, raw, fail);
 
   const service = raw.service ?? {};
   if (!isObject(service)) fail('"service" must be a mapping of Docker Compose service fields');
@@ -376,6 +385,9 @@ export function checkDefinition(kind, raw, taxonomy = shippedTaxonomy()) {
   for (const used of placeholders([raw.image, service, usage])) {
     if (!known.has(used)) fail(`unknown placeholder {{${used}}}. Available here: ${[...known].join(', ')}`);
   }
+  for (const used of placeholders(projects?.url ?? '')) {
+    if (!['tenant', 'tenant_password'].includes(used) && !known.has(used)) fail(`unknown placeholder {{${used}}} in "projects.url"`);
+  }
   for (const used of placeholders(raw.connect.map((entry) => entry.value))) {
     if (used !== 'password' && !known.has(used)) fail(`unknown placeholder {{${used}}} in "connect"`);
   }
@@ -394,10 +406,51 @@ export function checkDefinition(kind, raw, taxonomy = shippedTaxonomy()) {
     ports: Object.entries(raw.ports),
     volumes: Object.entries(volumes),
     passwordFile: raw.password_file ?? null,
-    projects: raw.projects ?? null,
+    projects,
     service,
     connect: raw.connect,
     usage,
+  };
+}
+
+/**
+ * Check a `projects:` section. Its scripts run inside the tool's container,
+ * like its `service.command`, so they can do no more than the tool itself.
+ */
+function checkProjects(section, raw, fail) {
+  const where = (field) => `"projects.${field}"`;
+  if (!isObject(section)) fail('"projects" must be a mapping: objects, archive, env, url, shell, scripts (see "Project databases" in catalog/README.md)');
+  const extra = Object.keys(section).find((key) => !PROJECT_FIELDS.includes(key));
+  if (extra) fail(`"projects" has an unknown field "${extra}". Its fields are: ${PROJECT_FIELDS.join(', ')}`);
+  if (raw.password_file === undefined) fail('"projects" needs "password_file": the scripts sign in with it to create each project\'s database');
+  if (!isText(section.objects) || !/^[a-z][a-z ]{1,20}$/.test(section.objects)) fail(`${where('objects')} is what its databases hold, plural and in lowercase: documents, rows`);
+  if (!isText(section.archive) || !/^[\w][\w.-]{0,60}$/.test(section.archive)) fail(`${where('archive')} is a file name such as current.archive.gz`);
+  if (!Array.isArray(section.env) || section.env.length === 0 || section.env.some((name) => !/^[A-Z][A-Z0-9_]*$/.test(String(name)))) {
+    fail(`${where('env')} lists the endings of the variables a project gets, in capitals: [URI, URL]`);
+  }
+  if (!isText(section.url)) fail(`${where('url')} is the project's connection string`);
+  const inUrl = placeholders(section.url);
+  if (!inUrl.has('tenant') || !inUrl.has('tenant_password')) fail(`${where('url')} must use {{tenant}} and {{tenant_password}}: the project's own database and password`);
+  if (inUrl.has('password')) fail(`${where('url')} cannot use {{password}}: a project gets its own login, never the admin one`);
+  const reserved = section.reserved ?? [];
+  if (!Array.isArray(reserved) || reserved.some((name) => !/^[a-z0-9_]+$/.test(String(name)))) fail(`${where('reserved')} lists database names its own server uses`);
+  const shell = section.shell ?? 'sh';
+  if (!['bash', 'sh'].includes(shell)) fail(`${where('shell')} is bash or sh, whichever the image has`);
+  if (section.prelude !== undefined && !isText(section.prelude)) fail(`${where('prelude')} is shell code shared by every script`);
+  if (!isObject(section.scripts)) fail(`${where('scripts')} needs every one of: ${SCRIPTS.join(', ')}`);
+  const missing = SCRIPTS.find((name) => !isText(section.scripts[name]));
+  if (missing) fail(`${where(`scripts.${missing}`)} is missing. Every one of these is needed: ${SCRIPTS.join(', ')}`);
+  const unknownScript = Object.keys(section.scripts).find((name) => !SCRIPTS.includes(name));
+  if (unknownScript) fail(`${where('scripts')} has an unknown script "${unknownScript}"`);
+  return {
+    objects: section.objects,
+    archive: section.archive,
+    env: section.env.map(String),
+    url: section.url,
+    reserved: reserved.map(String),
+    shell,
+    prelude: section.prelude ?? null,
+    scripts: Object.fromEntries(SCRIPTS.map((name) => [name, section.scripts[name]])),
   };
 }
 
@@ -636,7 +689,14 @@ function instances(definition, config) {
       volumes,
       connect: fill(definition.connect, vars),
       usage: usageExample(definition.usage, vars),
-      databases: definition.projects === 'mongo',
+      databases: Boolean(definition.projects),
+      projects: definition.projects
+        ? {
+            ...definition.projects,
+            // Everything but the project's own name and password is known now.
+            url: fill(definition.projects.url, { ...vars, tenant: '{{tenant}}', tenant_password: '{{tenant_password}}' }),
+          }
+        : null,
       passwordFile: definition.passwordFile,
       replSet: container,
       compose: {

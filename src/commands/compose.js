@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
-import * as mongo from '../core/mongo.js';
-import { findVersion, resolveVersion, useSyncedCatalog } from '../core/catalog.js';
+import { findTool, findVersion, loadCatalog, resolveVersion, useSyncedCatalog, versionsOf } from '../core/catalog.js';
+import * as projects from '../core/projects.js';
 import { containerState, ensureInstance, hudHome, loadConfig } from '../core/plane.js';
 import * as project from '../core/project.js';
 import { syncedDir } from '../core/sync.js';
@@ -23,18 +23,24 @@ import * as protocol from '../utils/protocol.js';
  *     provider:
  *       type: hud
  *       options:
- *         engine: mongo
+ *         engine: mongo      # any tool whose file has a projects: section
  *         version: "7"
  *     volumes:
  *       - ./.hud:/hud        # the project's data folder
+ *
+ * What hud does inside the tool is in that tool's file; this module keeps
+ * the rules around it (catalog/README.md, "Project databases").
  */
+
+/** Older names engines were asked for by. */
+const ALIASES = { mongodb: 'mongo', postgresql: 'postgres' };
 
 // Compose passes a command only the options its metadata declares, and refuses
 // to run when a required one is missing from the compose file.
 const PARAMETERS = [
   {
     name: 'engine',
-    description: 'Which service to provide. Supported: mongo',
+    description: 'Which tool to give this project a database on, e.g. mongo or postgres',
     required: true,
     type: 'string',
   },
@@ -84,23 +90,27 @@ export async function composeCommand(argv) {
 /** Everything a command needs to know, checked before anything is touched. */
 async function context({ project: projectName, service, options }) {
   if (!service) throw new HudError('Compose did not pass a service name');
-  if (options.engine !== 'mongo' && options.engine !== 'mongodb') {
-    throw new HudError(`engine "${options.engine ?? ''}" is not supported yet (supported: mongo)`);
-  }
   const home = hudHome();
   useSyncedCatalog(syncedDir(home)); // the same catalog the HUD of this plane shows
-  resolveVersion('mongo', options.version); // refused before anything is read or touched
+  const kind = ALIASES[options.engine] ?? options.engine;
+  const engines = loadCatalog().filter((d) => d.projects).map((d) => d.kind);
+  if (!engines.includes(kind)) {
+    throw new HudError(`engine "${options.engine ?? ''}" cannot give a project its own database (it can on: ${engines.join(', ')})`);
+  }
+  // Refused before anything is read or touched.
+  if (versionsOf(kind).length) resolveVersion(kind, options.version);
   if (options.env !== undefined && !isEnvName(options.env)) {
     throw new HudError(`option env: "${options.env}" is not a usable variable name`);
   }
 
   const config = loadConfig(home);
+  const inst = versionsOf(kind).length ? findVersion(config, kind, options.version) : findTool(config, kind);
   return {
     home,
     config,
-    inst: findVersion(config, 'mongo', options.version),
+    inst,
     projectName,
-    tenant: tenantName(projectName),
+    tenant: tenantName(projectName, inst.projects.reserved),
     service,
     options,
     folderPath: await findFolder(service),
@@ -142,8 +152,8 @@ async function up(ctx) {
   return withLock(project.lockFile(folder), async () => {
     // The password is stored before the login is made. Whichever step a crash
     // interrupts, the next `up` finds a state it can continue from.
-    const password = project.readTenant(folder, 'mongo')?.password ?? project.newPassword();
-    project.writeTenant(folder, 'mongo', {
+    const password = project.readTenant(folder, inst.kind)?.password ?? project.newPassword();
+    project.writeTenant(folder, inst.kind, {
       database: tenant,
       username: tenant,
       password,
@@ -165,11 +175,11 @@ async function up(ctx) {
     }
 
     // Guard: an archive is loaded only into an empty database.
-    const archive = project.archivePath(folder, 'mongo');
-    const load = login.collections === 0 && project.hasData(archive);
+    const archive = projects.archivePath(folder, inst);
+    const load = login.empty === true && project.hasData(archive);
     if (load) {
       protocol.info(`loading ${shown(folder, archive)} into ${inst.service}`);
-      await mongo.load(inst, tenant, archive).catch((err) => {
+      await projects.load(inst, tenant, archive).catch((err) => {
         if (!(err instanceof HudError)) throw err;
         throw new HudError(`could not load ${shown(folder, archive)}: ${err.message}`, {
           hint: err.hint,
@@ -177,10 +187,11 @@ async function up(ctx) {
       });
     }
 
-    const uri = mongo.connectionString(inst, tenant, password);
+    const uri = projects.connectionString(inst, tenant, password);
     const prefix = safeEnvPrefix(service);
     const exact = options.env ? { [options.env]: uri } : {};
-    const onDisk = { [`${prefix}_URI`]: uri, [`${prefix}_URL`]: uri, ...exact };
+    const named = (p) => Object.fromEntries(projects.envNames(inst, p).map((name) => [name, uri]));
+    const onDisk = { ...named(prefix), ...exact };
     const before = project.readEnvFile(folder);
     const replaced = Object.fromEntries(
       Object.keys(onDisk)
@@ -190,11 +201,10 @@ async function up(ctx) {
     project.updateEnvFile(folder, onDisk);
 
     // Compose adds the service name in front: mongodb -> MONGODB_URI.
-    protocol.setenv('URI', uri);
-    protocol.setenv('URL', uri);
+    for (const suffix of inst.projects.env) protocol.setenv(suffix, uri);
     // It keeps hyphens and dots in that prefix (my-db -> MY-DB_URI), which no
     // shell or config loader can read, so such services also get MY_DB_URI.
-    const usable = prefix === composeEnvPrefix(service) ? {} : { [`${prefix}_URI`]: uri, [`${prefix}_URL`]: uri };
+    const usable = prefix === composeEnvPrefix(service) ? {} : named(prefix);
     const verbatim = { ...usable, ...exact };
     if (Object.keys(verbatim).length > 0) {
       if (protocol.accepts('rawsetenv')) {
@@ -280,11 +290,11 @@ async function provision(ctx, request) {
       ),
   });
   try {
-    return await mongo.provision(inst, request);
+    return await projects.provision(inst, request);
   } catch (err) {
     if (!wasHealthy) throw err;
     await ensureInstance(home, config, inst, { force: true });
-    return mongo.provision(inst, request);
+    return projects.provision(inst, request);
   }
 }
 
@@ -313,10 +323,10 @@ async function save(ctx) {
   const folder = project.openFolder(ctx.folderPath);
 
   return withLock(project.lockFile(folder), async () => {
-    const tenantOnDisk = project.readTenant(folder, 'mongo');
+    const tenantOnDisk = project.readTenant(folder, inst.kind);
     if (!tenantOnDisk) return protocol.info(`nothing to save for ${tenant}`);
 
-    const archive = project.archivePath(folder, 'mongo');
+    const archive = projects.archivePath(folder, inst);
     const kept = project.hasData(archive) ? `; kept ${shown(folder, archive)} as it is` : '';
 
     // Do not create an instance just to find it empty. One that is merely
@@ -326,9 +336,9 @@ async function save(ctx) {
     }
     await ensureInstance(home, config, inst);
 
-    const database = await mongo.inspect(inst, tenant);
+    const database = await projects.inspect(inst, tenant);
     const mine =
-      database.user &&
+      database.exists &&
       (database.key === project.keyOf(tenantOnDisk.password) || database.owner === folder);
     if (!mine) {
       return protocol.info(`database ${tenant} on ${inst.service} does not belong to this folder${kept}`);
@@ -336,12 +346,12 @@ async function save(ctx) {
     // Guard: an empty database never replaces an archive. It is what a wiped
     // or rebuilt plane looks like, and what a test run that dropped everything
     // leaves behind.
-    if (database.collections === 0) {
+    if (database.empty) {
       return protocol.info(`database ${tenant} is empty${kept || '; nothing to save'}`);
     }
 
-    // Guard: a failed dump never replaces the archive (see mongo.save).
-    const bytes = await mongo.save(inst, tenant, archive);
+    // Guard: a failed dump never replaces the archive (see projects.save).
+    const bytes = await projects.save(inst, tenant, archive);
     return protocol.info(
       `saved database ${tenant} to ${shown(folder, archive)} (${humanSize(bytes)})`,
     );

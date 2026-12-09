@@ -42,7 +42,7 @@ const tabs = [
   { key: 'down', label: 'down' },
   { key: 'folder', label: '.hud/' },
 ];
-const CHECKS = ['A login reaches its own database and nothing else', 'A failed save never replaces the last good copy', 'Two folders with one project name are refused, not merged'];
+const CHECKS = ['A login reaches its own database and nothing else', 'A failed save never replaces the last good copy', 'Two folders with one project name are refused, not merged', 'Another database is one tool file away: the steps are scripts in it'];
 </script>
 
 <template>
@@ -50,14 +50,14 @@ const CHECKS = ['A login reaches its own database and nothing else', 'A failed s
     <!-- Grid children get min-w-0, so a long command scrolls in its box instead of widening the page. -->
     <div class="grid items-start gap-14 lg:grid-cols-2">
       <div class="min-w-0">
-        <MarketingSectionHeading eyebrow="MongoDB, per project" title="A database for every project, kept in its folder.">
-          Declare MongoDB as a Docker Compose service. On <b class="text-ink">up</b>, hud creates the project's own database and login on the shared server and writes the connection string to <code class="font-mono text-ink">.hud/env</code>. On <b class="text-ink">down</b>, it saves the database into the project folder, and loads it again into an empty database next time.
+        <MarketingSectionHeading eyebrow="MongoDB and PostgreSQL" title="A database for every project, kept in its folder.">
+          Declare MongoDB or PostgreSQL as a Docker Compose service. On <b class="text-ink">up</b>, hud creates the project's own database and login on the shared server and writes the connection string to <code class="font-mono text-ink">.hud/env</code>. On <b class="text-ink">down</b>, it saves the database into the project folder, and loads it again into an empty database next time.
         </MarketingSectionHeading>
         <ul class="mt-6 grid gap-2.5">
           <li v-for="item in CHECKS" :key="item" class="flex gap-3 text-body"><span class="font-bold text-ok" aria-hidden="true">✓</span>{{ item }}</li>
         </ul>
       </div>
-      <UiTabs :tabs="tabs" label="A project using MongoDB through local.hud">
+      <UiTabs :tabs="tabs" label="A project using a database through local.hud">
         <template #compose><UiCodeBlock title="compose.yaml" :html="COMPOSE" /></template>
         <template #up><UiCodeBlock title="~/Projects/site-a" :html="UP" /></template>
         <template #down><UiCodeBlock title="~/Projects/site-a" :html="DOWN" /></template>

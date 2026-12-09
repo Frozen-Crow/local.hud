@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { connectionString } from '../src/core/mongo.js';
+import { connectionString } from '../src/core/projects.js';
 import { findTool } from '../src/core/catalog.js';
 import { checkConfig } from '../src/core/plane.js';
 import { HudError } from '../src/utils/errors.js';

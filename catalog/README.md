@@ -109,7 +109,7 @@ Where each one appears on the page is in [`ui/SPEC.md`](../ui/SPEC.md#where-a-to
 | `ports` | yes | `name: number`, at least one. The first is the main one. See [Ports](#ports). |
 | `volumes` | no | `name: /path/in/container` for everything the tool has to keep. |
 | `password_file` | no | The path inside the container where the tool keeps the password it generated. See [Passwords](#passwords). |
-| `projects` | no | `mongo`, when hud can give each project its own database on this tool. See [Project databases](#project-databases). |
+| `projects` | no | How the tool gives each project its own database and login: scripts hud runs in its container. See [Project databases](#project-databases). |
 | `service` | no | Anything else the Compose service needs: `command`, `entrypoint`, `environment`, `healthcheck`. See [The service](#the-service). |
 | `connect` | yes | The addresses people copy or open, in order. See [Addresses](#addresses). |
 | `usage` | no | How a project uses the tool. See [Usage](#usage). |
@@ -267,15 +267,126 @@ A tool's logo is `<kind>.svg` beside its file: `postgres.svg` for
 
 ## Project databases
 
-`projects: mongo` tells hud it can create a database and login per project on
-this tool, when a project asks through Docker Compose or someone uses the
-Databases tab. hud signs in to do that, so the file has to provide:
+A tool can give each project its own database and login on the shared server.
+MongoDB and PostgreSQL do. The tool file's `projects:` section says how, as
+seven short scripts hud runs inside the tool's own container. There is no
+JavaScript to write.
 
-- a root user named `hud`, whose password is in `password_file`
-- a replica set named `{{container}}`, reachable as `{{host}}:{{port}}`
-- `mongosh`, `mongodump` and `mongorestore` in the image
+With one, the tool gets a **Databases** tab, `create_database` and its
+friends in `hud mcp`, and projects can declare it as a Compose service:
 
-`mongo` is the only engine so far.
+```yaml
+services:
+  postgres:
+    provider:
+      type: hud
+      options:
+        engine: postgres     # the tool file's name
+        version: "16"
+    volumes:
+      - ./.hud:/hud          # the project's data folder
+```
+
+On `docker compose up`, hud gives the project a database and login, loads the
+project's saved copy into it if it is empty, and writes the connection string
+to `.hud/env` and into the project's services. On `down` and `stop`, it saves
+the database back into `.hud/<tool>/`.
+
+### The section
+
+```yaml
+projects:
+  objects: rows                  # what its databases hold, for the Databases tab
+  archive: current.dump          # the saved copy's file name, in .hud/<tool>/
+  env: [URL]                     # a service named "db" gets DB_URL
+  url: "postgres://{{tenant}}:{{tenant_password}}@{{host}}:{{port}}/{{tenant}}"
+  reserved: [postgres, template0, template1]   # names its own server uses
+  shell: sh                      # bash or sh, whichever the image has
+  prelude: |                     # shared by every script
+    export PGPASSWORD="$(cat "$HUD_PASSWORD_FILE")"
+  scripts:
+    provision: |
+      ...
+```
+
+| Field | Needed | What it is |
+| --- | --- | --- |
+| `objects` | yes | What its databases hold, plural: `documents`, `rows`. |
+| `archive` | yes | The file a project's saved copy goes in. A `.gz` name must hold a gzip stream. |
+| `env` | yes | Endings of the variables a project gets. The service's name goes in front. |
+| `url` | yes | The project's connection string. `{{tenant}}` is its database and login name, `{{tenant_password}}` its password. The other placeholders work as everywhere else, but never `{{password}}`: a project never gets the admin login. |
+| `reserved` | no | Database names the server uses itself. A project called one of them gets `<name>_app`. |
+| `shell` | no | `sh` (the default) or `bash`. |
+| `prelude` | no | Shell code put before every script: functions they share. |
+| `scripts` | yes | All seven below. |
+
+The section needs `password_file` on the tool: the scripts sign in as the
+admin with it.
+
+### What a script gets
+
+Each script runs as `docker exec <container> <shell> -c '<prelude><script>'`.
+What it needs arrives in its environment, never in its text, so a project's
+name or password can't change what the script does:
+
+| Variable | Is |
+| --- | --- |
+| `HUD_PORT` | The tool's first port, inside the container |
+| `HUD_HOST`, `HUD_CONTAINER` | Its address and container name |
+| `HUD_PASSWORD_FILE` | Where the admin password is, inside the container |
+| `HUD_TENANT` | The project's database and login name. Lowercase letters, digits and `_`, at most 63 |
+| `HUD_TENANT_PASSWORD` | The project's password (provision only) |
+| `HUD_DIR` | The project's folder, which owns the database (provision only) |
+| `HUD_KEY` | A fingerprint of the project's password (provision only) |
+| `HUD_ADOPT` | `1` when the person asked to take the database over (provision only) |
+
+A script that reports something prints one line, `HUD_RESULT ` and JSON, and
+exits 0. Anything else it prints is ignored, and a non-zero exit is a failure
+whose last error line is shown to the person.
+
+### The scripts
+
+| Script | Does | Reports |
+| --- | --- | --- |
+| `provision` | Creates the database and its login, or checks who owns them (below) | `{"status", "owner", "empty"}` |
+| `inspect` | Looks, changes nothing | `{"exists", "owner", "key", "empty"}` |
+| `list` | Every project database on the server | `[{"name", "objects", "bytes", "folder"}]` |
+| `remove` | Drops the database and its login | `{}` |
+| `empty` | Drops the data, keeps the login and who owns it | `{}` |
+| `dump` | Writes the database to stdout | nothing: the dump is the output |
+| `restore` | Reads a dump from stdin into the (empty) database | nothing |
+
+`owner` and `folder` are the folder that owns a database, or `null`. `empty`
+is true when it holds no collections or tables of its own.
+
+**Who owns a database.** A login remembers the folder it was made for and the
+`HUD_KEY` it was made with: MongoDB keeps them in the user's `customData`,
+PostgreSQL in the database's comment. `provision` decides:
+
+| When the login | status | and does |
+| --- | --- | --- |
+| does not exist | `created` | creates it, with this folder and key |
+| has this key and folder | `ok` | nothing |
+| has this key, another folder | `moved` | records this folder |
+| has another key, this folder | `reset` | sets this password and key |
+| has another key and folder, and `HUD_ADOPT` is `1` | `adopted` | sets this password, key and folder |
+| has another key and folder | `conflict` | nothing, and reports the owner |
+
+A login must reach its own database and nothing else.
+
+**What hud does around the scripts**, so a tool file can't get them wrong: an
+archive is loaded only into an empty database; a failed `restore` is followed
+by `empty`, so the next `up` starts clean; a `dump` goes to a temporary file
+and replaces the saved copy only when it exited cleanly and wrote something;
+an empty database never replaces a saved copy.
+
+### Check it
+
+`HUD_TOOLS=<tool> HUD_IT=1 node --test test/projects.integration.test.js`
+runs the tool through all of the above on a throwaway plane: create, own,
+move, refuse, adopt, list, save, empty, load, a failed load, and remove. It
+needs one entry in the test's `WRITE` list: how to write a record through the
+project's own login, and count them.
 
 ## Not supported yet
 
@@ -283,4 +394,3 @@ Databases tab. hud signs in to do that, so the file has to provide:
   The id and the port come from the major number.
 - Buttons of a tool's own. Every tool has the same buttons, listed in
   [`ui/SPEC.md`](../ui/SPEC.md#buttons).
-- A database per project for anything but MongoDB.

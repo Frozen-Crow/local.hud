@@ -74,7 +74,7 @@ async function remove(database) {
         <thead>
           <tr class="border-b border-line font-mono text-[11px] tracking-wide text-muted uppercase">
             <th class="px-3 py-2 font-medium">Database</th>
-            <th class="px-3 py-2 text-right font-medium whitespace-nowrap">Documents</th>
+            <th class="px-3 py-2 text-right font-medium whitespace-nowrap capitalize">{{ tool.databaseObjects ?? 'objects' }}</th>
             <th class="px-3 py-2 text-right font-medium">Size</th>
             <th class="px-3 py-2 font-medium whitespace-nowrap">Saved copy</th>
             <th class="px-3 py-2"><span class="sr-only">Actions</span></th>
@@ -88,8 +88,8 @@ async function remove(database) {
                 {{ database.folder ? shortPath(database.folder) : 'not created by hud' }}
               </div>
             </td>
-            <td class="px-3 py-2.5 text-right align-top whitespace-nowrap text-ink tabular-nums">{{ count(database.documents) }}</td>
-            <td class="px-3 py-2.5 text-right align-top whitespace-nowrap text-ink tabular-nums">{{ bytes(database.sizeOnDisk) }}</td>
+            <td class="px-3 py-2.5 text-right align-top whitespace-nowrap text-ink tabular-nums">{{ count(database.objects) }}</td>
+            <td class="px-3 py-2.5 text-right align-top whitespace-nowrap text-ink tabular-nums">{{ bytes(database.bytes) }}</td>
             <td class="px-3 py-2.5 align-top whitespace-nowrap">
               <template v-if="database.savedAt">
                 <div class="text-ink">{{ ago(database.savedAt, now) }}</div>
@@ -101,7 +101,7 @@ async function remove(database) {
               <div class="flex items-center justify-end gap-1.5">
                 <Button
                   size="sm"
-                  :disabled="busy || !database.folder || database.documents === 0"
+                  :disabled="busy || !database.folder || database.objects === 0"
                   :title="database.folder ? 'Save a copy into its project folder now' : ''"
                   @click="actions.saveDatabase(tool.id, database.name)"
                 >

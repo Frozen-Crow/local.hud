@@ -245,8 +245,7 @@ describe('the HUD server against a real plane', { skip: !enabled && 'set HUD_IT=
     const listed = (await state()).databases['mongo-7'];
     assert.deepEqual(listed.map((db) => db.name), ['site_a', 'site_b']);
     const a = listed[0];
-    assert.equal(a.documents, 2);
-    assert.equal(a.collections, 1);
+    assert.equal(a.objects, 2);
     assert.equal(a.folder, folder);
     assert.ok(a.savedBytes > 0 && a.savedAt > Date.now() - 60_000);
     assert.equal(listed[1].savedAt, null);
@@ -269,9 +268,13 @@ describe('the HUD server against a real plane', { skip: !enabled && 'set HUD_IT=
     let buffer = '';
     const next = async (accept) => {
       for (;;) {
-        const match = /^data: (.*)$/m.exec(buffer);
-        if (match && buffer.includes('\n\n')) {
-          buffer = buffer.slice(buffer.indexOf('\n\n') + 2);
+        // One whole event at a time: a `retry:` or heartbeat event is complete long before a large state is.
+        const end = buffer.indexOf('\n\n');
+        if (end !== -1) {
+          const event = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const match = /^data: (.*)$/m.exec(event);
+          if (!match) continue;
           const s = JSON.parse(match[1]);
           seen.push(s);
           if (accept(s)) return s;

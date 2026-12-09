@@ -47,3 +47,8 @@ test('isEnvName', () => {
   assert.ok(!isEnvName('A=B'));
   assert.ok(!isEnvName(''));
 });
+
+test('a tool file says which names its server keeps for itself', () => {
+  assert.equal(tenantName('postgres', ['postgres', 'template0', 'template1']), 'postgres_app');
+  assert.equal(tenantName('admin', ['postgres']), 'admin', 'admin is only kept by the tools that say so');
+});
