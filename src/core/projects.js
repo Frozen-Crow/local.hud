@@ -64,9 +64,8 @@ function script(tool, name, env = {}, { stdin, stdout } = {}) {
   });
 }
 
-/** Run a script and return what it reported. */
-async function ask(tool, name, env) {
-  const result = await script(tool, name, env);
+/** The answer a script printed on its HUD_RESULT line. */
+function answerOf(tool, name, result) {
   const line = result.stdout.split('\n').find((l) => l.startsWith('HUD_RESULT '));
   if (result.code !== 0 || !line) {
     throw new HudError(`${tool.service} did not answer (${name}): ${failure(result.stderr || result.stdout)}`);
@@ -76,6 +75,11 @@ async function ask(tool, name, env) {
   } catch {
     throw new HudError(`${tool.service} answered ${name} with something that is not JSON`);
   }
+}
+
+/** Run a script and return what it reported. */
+async function ask(tool, name, env) {
+  return answerOf(tool, name, await script(tool, name, env));
 }
 
 /** Why a script says it failed: the line that names the failure, or its last line. */
@@ -208,3 +212,100 @@ function isGzip(file) {
   }
 }
 
+
+
+// ---------------------------------------------------------------------------
+// Adopting a database from a container that is not hud's
+// ---------------------------------------------------------------------------
+
+function adoptSpec(tool) {
+  const adopt = spec(tool).adopt;
+  if (!adopt) throw new HudError(`${tool.name} cannot adopt a database from another container (its file has no projects.adopt)`);
+  return adopt;
+}
+
+/** The image repository of an image reference: mongo:8 -> mongo, ghcr.io/a/b:1 -> ghcr.io/a/b. */
+export function imageRepository(image) {
+  const withoutDigest = String(image).split('@')[0];
+  const slash = withoutDigest.lastIndexOf('/');
+  const colon = withoutDigest.lastIndexOf(':');
+  const repo = colon > slash ? withoutDigest.slice(0, colon) : withoutDigest;
+  return repo.replace(/^(docker\.io\/)?(library\/)?/, '');
+}
+
+/** Whether a tool can read databases out of a container running this image. */
+export function canAdoptFrom(tool, image) {
+  const repo = imageRepository(image);
+  return Boolean(tool.projects?.adopt?.images.some((wanted) => repo === wanted || repo.endsWith(`/${wanted}`)));
+}
+
+const source = ({ database, user, password, port } = {}) => ({
+  HUD_SOURCE_DATABASE: database ?? '',
+  HUD_SOURCE_USER: user ?? '',
+  HUD_SOURCE_PASSWORD: password ?? '',
+  HUD_SOURCE_PORT: port ? String(port) : '',
+});
+
+/** Run one of the adopt scripts in the other container. */
+function inSource(tool, container, name, env, { stdout } = {}) {
+  const adopt = adoptSpec(tool);
+  const body = `${adopt.prelude ? `${adopt.prelude}\n` : ''}${adopt[name]}`;
+  const names = Object.keys(env).flatMap((key) => ['-e', key]);
+  return run('docker', ['exec', '-i', ...names, container, adopt.shell, '-c', body], {
+    env: { ...process.env, ...env },
+    stdout,
+    timeoutMs: name === 'dump' ? undefined : 120_000,
+  });
+}
+
+/**
+ * The databases in another container: its server version, and every database
+ * with exact object counts.
+ *
+ * @returns {Promise<{ version: string, databases: { name: string, objects: number, bytes: number }[] }>}
+ */
+export async function listSource(tool, container, login = {}) {
+  const answer = answerOf(tool, 'adopt list', await inSource(tool, container, 'list', source(login)));
+  if (!Array.isArray(answer?.databases)) throw new HudError(`${tool.name} could not list the databases in ${container}`);
+  return {
+    version: String(answer.version ?? ''),
+    databases: answer.databases
+      .map((db) => ({ name: String(db.name), objects: Number(db.objects) || 0, bytes: Number(db.bytes) || 0 }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+/**
+ * Copy one database out of another container into `file`, in this tool's
+ * archive format. Written to a temporary file first, so a failed dump leaves
+ * nothing behind.
+ *
+ * @returns {Promise<number>} bytes written
+ */
+export async function dumpSource(tool, container, database, file, login = {}) {
+  const partial = `${file}.tmp-${process.pid}`;
+  try {
+    const result = await inSource(tool, container, 'dump', source({ ...login, database }), { stdout: createWriteStream(partial, { mode: 0o600 }) });
+    if (result.code !== 0) throw new HudError(`could not copy ${database} out of ${container}: ${failure(result.stderr)}`);
+    if (statSync(partial).size === 0) throw new HudError(`copying ${database} out of ${container} gave nothing`);
+    if (file.endsWith('.gz') && !isGzip(partial)) throw new HudError(`the copy of ${database} is not the gzip stream ${tool.name} expects`);
+    flush(partial);
+    renameSync(partial, file);
+    return statSync(file).size;
+  } finally {
+    rmSync(partial, { force: true });
+  }
+}
+
+/** Exact objects (documents, rows) in a project database on this tool. */
+export async function countObjects(tool, tenant) {
+  const adopt = adoptSpec(tool);
+  const p = spec(tool);
+  const env = { HUD_PORT: String(tool.port), ...portEnv(tool), HUD_HOST: tool.host, HUD_CONTAINER: tool.container, HUD_PASSWORD_FILE: tool.passwordFile, HUD_TENANT: tenant };
+  const body = `${p.prelude ? `${p.prelude}\n` : ''}${adopt.count}`;
+  const result = await run('docker', ['exec', '-i', ...Object.keys(env).flatMap((key) => ['-e', key]), tool.container, p.shell, '-c', body], {
+    env: { ...process.env, ...env },
+    timeoutMs: 120_000,
+  });
+  return Number(answerOf(tool, 'adopt count', result).objects) || 0;
+}

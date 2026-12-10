@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
-import { SECRET, findTool, reloadCatalog } from '../core/catalog.js';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { SECRET, catalog, findTool, reloadCatalog } from '../core/catalog.js';
 import * as projects from '../core/projects.js';
 import { forgetDatabases } from '../core/needs.js';
 import { containerState, ensureInstance, planeCompose, withPlaneLock } from '../core/plane.js';
@@ -11,6 +11,7 @@ import { HudError, tail } from '../utils/errors.js';
 import { run } from '../utils/exec.js';
 import { humanSize } from '../utils/files.js';
 import { withLock } from '../utils/lock.js';
+import { tenantName } from '../utils/names.js';
 
 /**
  * Everything the HUD can do, apart from showing state.
@@ -290,4 +291,114 @@ export async function databaseUri(ctx, id, name) {
     );
   }
   return projects.connectionString(t, tenant, login.password);
+}
+
+// ---------------------------------------------------------------------------
+// Adopting a database from a container hud does not run
+// ---------------------------------------------------------------------------
+
+/** A container's image, read from Docker. Refuses hud's own containers. */
+async function foreignContainer(ctx, container) {
+  if (!/^[\w][\w.-]*$/.test(String(container ?? ''))) throw new HudError('give the container by its name, as docker ps shows it');
+  const found = await run('docker', ['container', 'inspect', '-f', '{{.Config.Image}}|{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}', container]);
+  if (found.code !== 0) throw new HudError(`there is no container called "${container}"`, { hint: 'docker ps lists them' });
+  const [image, running, project, folder] = found.stdout.trim().split('|');
+  if (project === ctx.config.plane) throw new HudError(`${container} is one of hud's own tools: its databases are already hud's`);
+  if (running !== 'true') throw new HudError(`${container} is not running. Start it, so its databases can be read`);
+  return { container, image, project: project || null, folder: folder || null };
+}
+
+/** The tools that can read databases out of this image, newest version first. */
+function adopters(ctx, image) {
+  return catalog(ctx.config).filter((t) => projects.canAdoptFrom(t, image));
+}
+
+/** The version of `kind` to adopt a server of `serverVersion` into: the oldest that is at least as new. */
+function adoptTarget(choices, serverVersion) {
+  const major = Number(String(serverVersion).split('.')[0]);
+  const byAge = [...choices].sort((a, b) => Number(a.version ?? 0) - Number(b.version ?? 0));
+  return byAge.find((t) => t.version === null || Number(t.version) >= major) ?? byAge.at(-1);
+}
+
+/**
+ * What is in a container hud does not run: which tool can read it, its
+ * server version, and its databases with exact counts. Changes nothing.
+ */
+export async function inspectContainer(ctx, container, login = {}) {
+  const found = await foreignContainer(ctx, container);
+  const choices = adopters(ctx, found.image);
+  if (choices.length === 0) {
+    const kinds = [...new Set(catalog(ctx.config).filter((t) => t.projects?.adopt).map((t) => t.kind))];
+    throw new HudError(`hud cannot read databases out of ${found.image}. It can out of: ${kinds.join(', ')}`);
+  }
+  const { version, databases } = await projects.listSource(choices[0], container, login);
+  const target = adoptTarget(choices, version);
+  return { ...found, kind: target.kind, serverVersion: version, suggested: target.id, objects: target.projects.objects, databases };
+}
+
+/**
+ * Copy one database out of a container hud does not run into a project's own
+ * database on hud. The container is read, never changed or stopped.
+ *
+ * Every step keeps the project's data safe: a copy goes to ~/.hud/backups
+ * first; the hud database has to be empty; a saved copy already in the folder
+ * is kept beside the new one; the counts on both sides have to match.
+ */
+export function adoptDatabase(ctx, { container, database, folder, name, tool: id, user, password, port } = {}) {
+  if (!folder || !isAbsolute(String(folder).replace(/^~(?=$|\/)/, homedir()))) {
+    throw new HudError("give the project's data folder as a full path, for example ~/Projects/site-a/.hud");
+  }
+  const path = resolve(String(folder).replace(/^~(?=$|\/)/, homedir()));
+  const login = { user, password, port };
+  return ctx.jobs.start({ tool: id ?? `adopt:${container}`, action: 'adopt-database', title: `Adopt ${database} from ${container}` }, async (progress) => {
+    const found = await inspectContainer(ctx, container, login);
+    const from = found.databases.find((db) => db.name === database);
+    if (!from) throw new HudError(`${container} has no database "${database}". It has: ${found.databases.map((db) => db.name).join(', ') || 'none'}`);
+    const t = id ? tool(ctx, id) : tool(ctx, found.suggested);
+    if (t.kind !== found.kind) throw new HudError(`${container} runs ${found.kind}, so its databases go to ${found.kind}, not ${t.name}`);
+    if (t.version !== null && Number(t.version) < Number(found.serverVersion.split('.')[0])) {
+      throw new HudError(`${container} runs ${t.title} ${found.serverVersion}, newer than ${t.name}. Adopt into ${found.suggested}`);
+    }
+    // The name Docker Compose would give the project: its folder's.
+    const tenant = databaseName(t, name ?? tenantName(basename(path) === '.hud' ? basename(dirname(path)) : basename(path), t.projects.reserved));
+
+    progress(`Starting ${t.name}`);
+    await ensureInstance(ctx.home, ctx.config, t);
+    const dir = project.openFolder(path);
+    return withLock(project.lockFile(dir), async () => {
+      const password = project.readTenant(dir, t.kind)?.password ?? project.newPassword();
+      project.writeTenant(dir, t.kind, { database: tenant, username: tenant, password, instance: t.service });
+      const own = await projects.provision(t, { tenant, password, key: project.keyOf(password), dir });
+      if (own.status === 'conflict') {
+        throw new HudError(`database ${tenant} already exists on ${t.name}${own.owner ? ` and belongs to ${shown(own.owner)}` : ''}`);
+      }
+      if (!own.empty) throw new HudError(`database ${tenant} on ${t.name} already has data. Adopting only fills an empty database`);
+
+      progress(`Copying ${database} out of ${container}`);
+      const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
+      const backups = join(ctx.home, 'backups');
+      mkdirSync(backups, { recursive: true });
+      const backup = join(backups, `${container}-${database}-${stamp}-${t.projects.archive}`);
+      const bytes = await projects.dumpSource(t, container, database, backup, login);
+
+      // The project's saved copy becomes this one; one it already had is kept beside it.
+      const archive = projects.archivePath(dir, t);
+      mkdirSync(dirname(archive), { recursive: true });
+      const kept = existsSync(archive) ? `${archive}.before-adopt-${stamp}` : null;
+      if (kept) renameSync(archive, kept);
+      copyFileSync(backup, archive);
+
+      progress(`Loading it into ${tenant} on ${t.name}`);
+      await projects.load(t, tenant, archive);
+      const objects = await projects.countObjects(t, tenant);
+      if (objects !== from.objects) {
+        throw new HudError(`the copy has ${objects} ${t.projects.objects}, ${container} has ${from.objects}. Nothing was changed in ${container}; the copy is in ${shown(backup)}`);
+      }
+      const uri = projects.connectionString(t, tenant, password);
+      project.updateEnvFile(dir, Object.fromEntries(projects.envNames(t, t.kind.toUpperCase()).map((n) => [n, uri])));
+      return `Adopted ${database} (${objects} ${t.projects.objects}, ${Math.round(bytes / 1024)} KB copied) as ${tenant} on ${t.name}. ` +
+        `${container} is unchanged. Backup: ${shown(backup)}. Connection string: ${shown(join(dir, 'env'))}` +
+        (kept ? `. The folder's earlier saved copy is kept as ${shown(kept)}` : '');
+    });
+  });
 }

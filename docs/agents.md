@@ -67,8 +67,25 @@ is not running, the same way `hud` does.
 | `list_databases` | The project databases on a tool that keeps one per project (MongoDB, PostgreSQL, TimescaleDB, pgvector, MySQL, MariaDB, ClickHouse, CouchDB) |
 | `create_database` | A database and login for a project folder. The connection string goes to the folder's `env` file |
 | `save_database` | Save a project database into its folder now |
+| `inspect_container` | What is in a database container local.hud does not run: engine, version, and every database with exact counts. Reads only |
+| `adopt_database` | Copy one database out of such a container into a project's own database on local.hud: backed up first, loaded into an empty database, counted on both sides. The source is never changed |
 | `sync_catalog` | Fetch the tools added on GitHub since this version |
 | `read_docs` | These pages |
+
+### Moving a project onto local.hud
+
+A project that runs a MongoDB or PostgreSQL of its own moves in three steps,
+which an agent can do on its own:
+
+1. `inspect_container` on the old container shows its databases. One container
+   can hold other projects' databases too: adopt only this project's, and leave
+   it running while anything else uses it.
+2. `adopt_database` copies the project's database into its folder's database
+   on local.hud. A copy of the original goes to `~/.hud/backups` first, and the
+   counts of documents or rows have to match on both sides.
+3. The project then reads its connection string from `.hud/env` (or its own
+   local config), and its compose service becomes the local.hud provider that
+   `get_tool` shows. The old container can be stopped once nothing uses it.
 
 Everything an agent does goes through the HUD, so it is checked the same way
 as a click, waits its turn with whatever else is happening to that tool, and

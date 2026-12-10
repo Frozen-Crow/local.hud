@@ -22,6 +22,7 @@ import {
   versionsOf,
 } from '../src/core/catalog.js';
 import { checkConfig } from '../src/core/plane.js';
+import { canAdoptFrom, imageRepository } from '../src/core/projects.js';
 import { HudError } from '../src/utils/errors.js';
 
 const real = checkConfig({});
@@ -561,6 +562,34 @@ test('catalog/README.md describes every field and placeholder, and nothing that 
   // What a tool file may set on its service is listed word for word.
   for (const key of SERVICE_KEYS) assert.ok(readme.includes(`\`${key}\``), `catalog/README.md names "${key}"`);
   assert.deepEqual(column('Placeholders').sort(), [...PLACEHOLDERS.map((name) => `{{${name}}}`), '{{ports.<name>}}'].sort());
+});
+
+test('a projects section can say how to adopt a database from a container a project ran itself', () => {
+  const adopt = () => ({ images: ['demo'], list: 'echo list', dump: 'echo dump', count: 'echo count' });
+  const withAdopt = (a) => ({ ...full(), projects: { ...projectsSection(), adopt: a } });
+  const ok = checkDefinition('demo', withAdopt(adopt())).projects.adopt;
+  assert.deepEqual(ok, { images: ['demo'], shell: 'sh', prelude: null, list: 'echo list', dump: 'echo dump', count: 'echo count' });
+  const refusals = [
+    ['nope', /"projects\.adopt" must be a mapping/],
+    [{ ...adopt(), from: 'x' }, /"projects\.adopt" has an unknown field "from"/],
+    [{ ...adopt(), images: [] }, /"projects\.adopt\.images" lists the image repositories/],
+    [{ ...adopt(), images: ['demo:1'] }, /without a tag/],
+    [{ ...adopt(), shell: 'zsh' }, /"projects\.adopt\.shell" is bash or sh/],
+    [(() => { const a = adopt(); delete a.count; return a; })(), /"projects\.adopt\.count" is missing/],
+  ];
+  for (const [a, message] of refusals) assert.throws(() => checkDefinition('demo', withAdopt(a)), message, String(message));
+
+  // Which images a tool can read from: the repository, whatever the tag or registry prefix.
+  assert.equal(imageRepository('mongo:7'), 'mongo');
+  assert.equal(imageRepository('docker.io/library/mongo:8.2'), 'mongo');
+  assert.equal(imageRepository('ghcr.io/acme/postgres:16'), 'ghcr.io/acme/postgres');
+  assert.equal(imageRepository('localhost:5000/mongo'), 'localhost:5000/mongo');
+  const mongo = catalog(real).find((t) => t.id === 'mongo-8');
+  assert.equal(canAdoptFrom(mongo, 'mongo:latest'), true);
+  assert.equal(canAdoptFrom(mongo, 'mongo:7@sha256:abc'), true);
+  assert.equal(canAdoptFrom(mongo, 'bitnami/mongodb:7'), false);
+  assert.equal(canAdoptFrom(catalog(real).find((t) => t.id === 'postgres-16'), 'postgres:16-alpine'), true);
+  assert.equal(canAdoptFrom(catalog(real).find((t) => t.id === 'redis-8'), 'redis:8'), false);
 });
 
 test('a tool with a projects section gives each project its own database, with the url filled in but for the project', () => {

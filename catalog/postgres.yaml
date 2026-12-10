@@ -204,3 +204,35 @@ projects:
     restore: |
       exec pg_restore -h 127.0.0.1 -p "$HUD_PORT" -U hud --no-owner --no-privileges --role="$HUD_TENANT" \
         --exit-on-error -d "$HUD_TENANT"
+  # Copying a database out of a PostgreSQL a project ran itself (the
+  # adopt_database MCP tool). list and dump run in that container, over its
+  # local socket, which the official image trusts; count runs here.
+  adopt:
+    images: [postgres]
+    shell: sh
+    prelude: |
+      export PGUSER="${HUD_SOURCE_USER:-${POSTGRES_USER:-postgres}}"
+      [ -z "$HUD_SOURCE_PASSWORD" ] || export PGPASSWORD="$HUD_SOURCE_PASSWORD"
+      PORT=${HUD_SOURCE_PORT:-5432}
+      src() { psql -X -q -t -A -v ON_ERROR_STOP=1 -h /var/run/postgresql -p "$PORT" -d "${1:-postgres}"; }
+      # Exact rows in every table of a database, one count per table.
+      ROWS="SELECT coalesce(sum((xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', schemaname, tablename), false, true, '')))[1]::text::bigint), 0) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')"
+    list: |
+      v=$(echo "SHOW server_version;" | src)
+      first=1
+      printf 'HUD_RESULT {"version":"%s","databases":[' "$v"
+      for name in $(echo "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY 1;" | src); do
+        bytes=$(echo "SELECT pg_database_size(current_database());" | src "$name")
+        rows=$(echo "$ROWS;" | src "$name")
+        [ "$first" = 1 ] || printf ,
+        first=0
+        printf '{"name":"%s","objects":%s,"bytes":%s}' "$name" "${rows:-0}" "${bytes:-0}"
+      done
+      echo ']}'
+    dump: |
+      exec pg_dump -h /var/run/postgresql -p "$PORT" --format=custom --no-owner --no-privileges "$HUD_SOURCE_DATABASE"
+    count: |
+      echo "SELECT coalesce(sum((xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', schemaname, tablename), false, true, '')))[1]::text::bigint), 0) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema');" | sql "$HUD_TENANT" | {
+        read -r n
+        echo "HUD_RESULT {\"objects\":${n:-0}}"
+      }

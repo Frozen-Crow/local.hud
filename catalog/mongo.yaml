@@ -188,3 +188,34 @@ projects:
     # database they were dumped from, so a copy survives a renamed project.
     restore: |
       exec mongorestore $(root) --archive --gzip --nsFrom '$db$.$coll$' --nsTo "$HUD_TENANT.\$coll\$"
+  # Copying a database out of a MongoDB a project ran itself (the adopt_database
+  # MCP tool). list and dump run in that container; count runs here.
+  adopt:
+    images: [mongo]
+    shell: bash
+    prelude: |
+      # The source's admin login: given, or the one its image was started with.
+      U=${HUD_SOURCE_USER:-${MONGO_INITDB_ROOT_USERNAME:-}}
+      W=${HUD_SOURCE_PASSWORD:-${MONGO_INITDB_ROOT_PASSWORD:-}}
+      AUTH=()
+      [ -z "$U" ] || AUTH=(--username "$U" --password "$W" --authenticationDatabase admin)
+      PORT=${HUD_SOURCE_PORT:-27017}
+    list: |
+      mongosh --quiet --port "$PORT" "${AUTH[@]}" --eval '
+        const out = { version: db.version(), databases: [] };
+        db.adminCommand({ listDatabases: 1 }).databases.forEach((d) => {
+          if (["admin", "local", "config"].includes(d.name)) return;
+          const s = db.getSiblingDB(d.name);
+          const objects = s.getCollectionInfos({ type: "collection" }).map((c) => c.name)
+            .filter((c) => !c.startsWith("system.")).reduce((n, c) => n + s.getCollection(c).countDocuments(), 0);
+          out.databases.push({ name: d.name, objects, bytes: d.sizeOnDisk });
+        });
+        print("HUD_RESULT " + JSON.stringify(out));'
+    dump: |
+      exec mongodump --quiet --port "$PORT" "${AUTH[@]}" --db "$HUD_SOURCE_DATABASE" --archive --gzip
+    count: |
+      js '
+        const s = db.getSiblingDB(process.env.HUD_TENANT);
+        const objects = s.getCollectionInfos({ type: "collection" }).map((c) => c.name)
+          .filter((c) => !c.startsWith("system.")).reduce((n, c) => n + s.getCollection(c).countDocuments(), 0);
+        print("HUD_RESULT " + JSON.stringify({ objects }));'

@@ -154,7 +154,10 @@ networks:
 `hud mcp` is an MCP server, so any agent that speaks MCP (Claude Code, Codex,
 Gemini CLI, Grok, Cursor, VS Code…) can see what the plane runs, start the
 tool a project needs, read its logs, and write the project's `compose.yaml`
-with the right addresses. For example:
+with the right addresses. It can also move a project onto local.hud: copy the
+database out of the MongoDB or PostgreSQL container the project ran itself,
+check it, and switch the project over. Ask it to "move this project's
+database to local.hud". For example:
 
 ```sh
 claude mcp add --scope user local-hud -- hud mcp

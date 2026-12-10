@@ -412,6 +412,46 @@ A few things the eight that exist have learned:
   catalog, restore as the admin and then hand what was made to the project's
   login, so nothing in its database runs with the admin's rights.
 
+### Adopting a database
+
+A project that ran its own MongoDB or PostgreSQL can move its data onto hud
+with the `adopt_database` MCP tool. What that takes for an engine is in the
+same section, under `adopt`:
+
+```yaml
+projects:
+  # … as above …
+  adopt:
+    images: [mongo]            # image repositories it can read from, without a tag
+    shell: bash                # the source image's shell
+    prelude: |                 # shared by list and dump
+      …
+    list: |                    # in the source container
+      …
+    dump: |                    # in the source container
+      …
+    count: |                   # in this tool's container, after the projects prelude
+      …
+```
+
+| Script | Runs in | Does | Reports |
+| --- | --- | --- | --- |
+| `list` | the source container | Its server version, and every database with an exact count of objects and its size | `{"version", "databases": [{"name", "objects", "bytes"}]}` |
+| `dump` | the source container | Writes `HUD_SOURCE_DATABASE` to stdout, in this tool's archive format, so `restore` can load it | nothing: the dump is the output |
+| `count` | this tool's container | The exact number of objects in `HUD_TENANT` | `{"objects"}` |
+
+The source scripts get `HUD_SOURCE_DATABASE`, and `HUD_SOURCE_USER`,
+`HUD_SOURCE_PASSWORD` and `HUD_SOURCE_PORT` when the agent gives them. They run
+inside the source container, so they can also read its own environment: the
+MongoDB image's `MONGO_INITDB_ROOT_USERNAME`, the PostgreSQL image's
+`POSTGRES_USER` and its trusted local socket.
+
+hud does the rest: it never changes the source, keeps a copy in
+`~/.hud/backups`, loads only into an empty database, keeps a saved copy the
+folder already had, and fails unless `count` matches what `list` said.
+`test/hud.integration.test.js` adopts from a plain `mongo` and `postgres`
+container; a new engine adds itself there.
+
 ## Tools that need another
 
 Some tools keep their own data in a database they do not bring: Unleash keeps

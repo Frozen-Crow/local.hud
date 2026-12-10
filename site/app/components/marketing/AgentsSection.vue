@@ -31,7 +31,7 @@ const tabs = AGENT_SETUP.map(({ key, label }) => ({ key, label }));
         <p class="mt-4 text-sm text-muted">Deleting data and reading admin passwords stay with you, on the page.</p>
       </div>
       <div class="min-w-0">
-        <p class="font-mono text-[13px] font-semibold tracking-[0.14em] text-muted uppercase">13 tools for your agent</p>
+        <p class="font-mono text-[13px] font-semibold tracking-[0.14em] text-muted uppercase">15 tools for your agent</p>
         <ul class="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,180px),1fr))] gap-2.5">
           <li v-for="name in MCP_TOOLS" :key="name" class="rounded-xl border border-accent/30 bg-accent-soft/40 px-4 py-3 font-mono text-sm font-semibold text-accent-2">{{ name }}</li>
         </ul>

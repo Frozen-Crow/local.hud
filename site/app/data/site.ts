@@ -39,7 +39,7 @@ export const SAFETY = [
   { title: 'Tool files stay in their box', body: "A tool file can't mount your folders, run privileged or join the host network, and a synced file is checked before it is used." },
 ];
 
-export const MCP_TOOLS = ['hud_status', 'list_tools', 'get_tool', 'start_tool', 'stop_tool', 'restart_tool', 'remove_tool', 'tool_logs', 'list_databases', 'create_database', 'save_database', 'sync_catalog', 'read_docs'];
+export const MCP_TOOLS = ['hud_status', 'list_tools', 'get_tool', 'start_tool', 'stop_tool', 'restart_tool', 'remove_tool', 'tool_logs', 'list_databases', 'create_database', 'save_database', 'inspect_container', 'adopt_database', 'sync_catalog', 'read_docs'];
 
 export const FAQ = [
   { q: 'What does it need?', a: 'Node 20 or newer, and Docker with a recent Docker Compose. Docker Desktop on macOS has both.' },

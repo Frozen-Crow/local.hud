@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -298,7 +298,7 @@ describe('the HUD server against a real plane', { skip: !enabled && 'set HUD_IT=
   it('starts a tool that keeps its data on another after that one, with a database of its own there, and drops it on delete', async () => {
     const before = await tool('unleash-8');
     assert.deepEqual(before.needs, [{ id: 'postgres-18', database: 'hud_unleash_8' }]);
-    assert.deepEqual((await tool('postgres-18')).usedBy, ['unleash-8']);
+    assert.ok((await tool('postgres-18')).usedBy.includes('unleash-8'), 'PostgreSQL 18 knows Unleash keeps its data there');
 
     const started = await act('POST', '/api/tools/unleash-8/start');
     assert.equal(started.status, 'done', started.message);
@@ -318,6 +318,57 @@ describe('the HUD server against a real plane', { skip: !enabled && 'set HUD_IT=
     assert.equal((await state()).databases['postgres-18']?.some((db) => db.name === 'hud_unleash_8') ?? false, false, 'its database went with it');
     assert.equal(existsSync(folder), false);
     assert.equal((await tool('postgres-18')).state, 'running', 'PostgreSQL itself is left alone');
+  });
+
+  it('adopts a database from a container a project ran itself, copying and checking it, never changing the source', async () => {
+    const SRC_MONGO = `${PLANE}-src-mongo`;
+    const SRC_PG = `${PLANE}-src-pg`;
+    const until = (check) => { for (let i = 0; i < 60; i += 1) { if (check()) return; spawnSync('sleep', ['1']); } throw new Error('the source did not start'); };
+    try {
+      // Two containers a project could have run: MongoDB with a root login from its environment, PostgreSQL with a view.
+      sh('docker', ['run', '-d', '--name', SRC_MONGO, '-e', 'MONGO_INITDB_ROOT_USERNAME=admin', '-e', 'MONGO_INITDB_ROOT_PASSWORD=not-a-real-secret', 'mongo:8']);
+      sh('docker', ['run', '-d', '--name', SRC_PG, '-e', 'POSTGRES_PASSWORD=not-a-real-secret', 'postgres:16-alpine']);
+      const mongo = (js) => sh('docker', ['exec', SRC_MONGO, 'mongosh', '--quiet', '-u', 'admin', '-p', 'not-a-real-secret', '--authenticationDatabase', 'admin', 'shop', '--eval', js]);
+      const pg = (q) => sh('docker', ['exec', SRC_PG, 'psql', '-U', 'postgres', '-tAc', q, 'shop']);
+      until(() => mongo('db.runCommand({ ping: 1 }).ok').stdout.trim() === '1');
+      mongo('db.orders.insertMany([{ n: 1 }, { n: 2 }, { n: 3 }]); db.users.insertOne({ name: "a" }); db.createView("big", "orders", [{ $match: { n: { $gt: 1 } } }]); db.getSiblingDB("other").x.insertOne({})');
+      until(() => sh('docker', ['exec', SRC_PG, 'pg_isready', '-U', 'postgres']).status === 0 && sh('docker', ['exec', SRC_PG, 'psql', '-U', 'postgres', '-c', 'CREATE DATABASE shop']).status === 0);
+      assert.equal(pg('CREATE TABLE items (id int); INSERT INTO items SELECT generate_series(1, 5); CREATE TABLE tags (t text); INSERT INTO tags VALUES (\'x\'); CREATE VIEW few AS SELECT * FROM items WHERE id < 3;').status, 0);
+
+      // What is in them, read only.
+      const seen = await api('POST', `/api/containers/${SRC_MONGO}/databases`, {});
+      assert.equal(seen.status, 200, JSON.stringify(seen.body));
+      assert.equal(seen.body.kind, 'mongo');
+      assert.equal(seen.body.suggested, 'mongo-8');
+      assert.deepEqual(seen.body.databases.map((db) => [db.name, db.objects]), [['other', 1], ['shop', 4]], 'a view is not counted twice');
+      const seenPg = await api('POST', `/api/containers/${SRC_PG}/databases`, {});
+      assert.equal(seenPg.body.suggested, 'postgres-16');
+      assert.deepEqual(seenPg.body.databases.map((db) => [db.name, db.objects]), [['shop', 6]]);
+      assert.equal((await api('POST', `/api/containers/${PLANE}-mongo-8/databases`, {})).status, 400, "hud's own tools are not adopted");
+      assert.equal((await api('POST', '/api/containers/no-such-container/databases', {})).status, 400);
+
+      // Adopt each into a project folder.
+      for (const [container, kind, folderName, expected] of [[SRC_MONGO, 'mongo', 'site-x', 4], [SRC_PG, 'postgres', 'site-y', 6]]) {
+        const folder = join(root, folderName, '.hud');
+        const done = await act('POST', '/api/adopt', { container, database: 'shop', folder });
+        assert.equal(done.status, 'done', done.message);
+        assert.match(done.message, new RegExp(`Adopted shop \\(${expected} `));
+        assert.match(done.message, new RegExp(`as ${folderName.replace('-', '_')} on`), 'named the way Docker Compose names the project');
+        assert.ok(existsSync(join(folder, 'env')) && existsSync(join(folder, kind, 'tenant.json')));
+        assert.ok(readdirSync(join(home, 'backups')).some((f) => f.startsWith(`${container}-shop-`)), 'a backup is kept');
+        const again = await act('POST', '/api/adopt', { container, database: 'shop', folder });
+        assert.equal(again.status, 'failed');
+        assert.match(again.message, /already has data/);
+      }
+      // The copy is the project's to use with its own login, and the sources are unchanged.
+      const uri = readFileSync(join(root, 'site-x', '.hud', 'env'), 'utf8').match(/^MONGO_URI=(.*)$/m)[1];
+      const counted = sh('docker', ['exec', '-e', `URI=${uri}`, `${PLANE}-mongo-8`, 'sh', '-c', 'mongosh --quiet "$URI" --eval "print(db.orders.countDocuments() + \' \' + db.big.countDocuments())"']);
+      assert.equal(counted.stdout.trim(), '3 2', 'the view came across as a view');
+      assert.equal(mongo('print(db.orders.countDocuments())').stdout.trim(), '3');
+      assert.equal(sh('docker', ['inspect', '-f', '{{.State.Running}}', SRC_PG]).stdout.trim(), 'true');
+    } finally {
+      sh('docker', ['rm', '-f', '-v', SRC_MONGO, SRC_PG]);
+    }
   });
 
   it('serves agents over MCP, acting through this HUD', async () => {

@@ -99,7 +99,10 @@ export const SECRET = '********';
  */
 
 /** The fields of a `projects:` section. */
-export const PROJECT_FIELDS = ['objects', 'archive', 'env', 'url', 'reserved', 'shell', 'prelude', 'scripts'];
+export const PROJECT_FIELDS = ['objects', 'archive', 'env', 'url', 'reserved', 'shell', 'prelude', 'scripts', 'adopt'];
+
+/** What `projects.adopt` may say: how to copy a database out of another container of the same engine. */
+export const ADOPT_FIELDS = ['images', 'shell', 'prelude', 'list', 'dump', 'count'];
 
 /** Every field a tool file can have. catalog/README.md documents each one. */
 export const FIELDS = [
@@ -475,7 +478,28 @@ function checkProjects(section, raw, fail) {
     shell,
     prelude: section.prelude ?? null,
     scripts: Object.fromEntries(SCRIPTS.map((name) => [name, section.scripts[name]])),
+    adopt: section.adopt === undefined ? null : checkAdopt(section.adopt, fail),
   };
+}
+
+/**
+ * Check `projects.adopt`. `list` and `dump` run in a container that is not
+ * hud's (the one a project ran before), `count` in this tool's own, with the
+ * projects prelude.
+ */
+function checkAdopt(section, fail) {
+  const where = (field) => `"projects.adopt.${field}"`;
+  if (!isObject(section)) fail('"projects.adopt" must be a mapping: images, shell, list, dump, count (see "Adopting a database" in catalog/README.md)');
+  const extra = Object.keys(section).find((key) => !ADOPT_FIELDS.includes(key));
+  if (extra) fail(`"projects.adopt" has an unknown field "${extra}". Its fields are: ${ADOPT_FIELDS.join(', ')}`);
+  if (!Array.isArray(section.images) || section.images.length === 0 || section.images.some((image) => !/^[a-z0-9][a-z0-9._/-]*$/.test(String(image)))) {
+    fail(`${where('images')} lists the image repositories it can read from, without a tag: [mongo]`);
+  }
+  const shell = section.shell ?? 'sh';
+  if (!['bash', 'sh'].includes(shell)) fail(`${where('shell')} is bash or sh, whichever the source image has`);
+  if (section.prelude !== undefined && !isText(section.prelude)) fail(`${where('prelude')} is shell code shared by list and dump`);
+  for (const name of ['list', 'dump', 'count']) if (!isText(section[name])) fail(`${where(name)} is missing. Every one of these is needed: list, dump, count`);
+  return { images: section.images.map(String), shell, prelude: section.prelude ?? null, list: section.list, dump: section.dump, count: section.count };
 }
 
 /**

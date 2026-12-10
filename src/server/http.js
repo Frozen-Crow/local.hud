@@ -76,6 +76,10 @@ export function createHudServer({ ctx, monitor, uiDir, version }) {
     })],
     ['DELETE', /^\/api\/tools\/([\w-]+)\/databases\/([\w-]+)$/, ([id, name]) =>
       started(actions.removeDatabase(ctx, id, name))],
+    // A container hud does not run: what is in it, and copying one of its databases in.
+    ['POST', /^\/api\/containers\/([\w.-]+)\/databases$/, async ([container], { body }) =>
+      actions.inspectContainer(ctx, container, { user: body?.user, password: body?.password, port: body?.port })],
+    ['POST', /^\/api\/adopt$/, (_, { body }) => started(actions.adoptDatabase(ctx, body ?? {}))],
     ['POST', /^\/api\/tools\/([\w-]+)\/([a-z]+)$/, ([id, action]) =>
       started(actions.runToolAction(ctx, id, action))],
   ];

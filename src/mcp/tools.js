@@ -4,7 +4,8 @@ import { HudError } from '../utils/errors.js';
  * What an agent can do with local.hud, as MCP tools.
  *
  * It can see the catalog and what runs, start and stop tools, read logs, set
- * a project up, and create and save project databases. Two things are left to
+ * a project up, create and save project databases, and adopt a database from
+ * a container a project ran itself (copying, never changing it). Two things are left to
  * a person in the HUD on purpose:
  * - deleting data (a tool with its volumes, or a database), which cannot be undone;
  * - reading a tool's admin password. Projects get their own logins instead:
@@ -305,6 +306,50 @@ export function hudTools(hud) {
     ),
 
     tool(
+      'inspect_container',
+      'Look inside a database container',
+      "What is in a database container that local.hud does not run (one a project started itself, e.g. cycleshop-mongodb): the engine and its version, which local.hud tool and version would take its databases, and every database with its size and exact count of documents or rows. Reads only; changes nothing. Use it before adopt_database.",
+      {
+        container: { type: 'string', description: 'The container name, as docker ps shows it' },
+        user: { type: 'string', description: "The source's admin user, only if it has one and its container was not started with it (MongoDB reads MONGO_INITDB_ROOT_USERNAME, PostgreSQL POSTGRES_USER)" },
+        password: { type: 'string', description: 'That user\'s password. Used once, inside the source container, and never stored' },
+        port: { type: 'integer', minimum: 1, maximum: 65535, description: "The port the server listens on inside its container, when not the engine's usual one" },
+      },
+      ['container'],
+      { readOnlyHint: true },
+      async ({ container, user, password, port }) => {
+        const found = await hud.post(`/api/containers/${encodeURIComponent(container)}/databases`, { user, password, port });
+        const lines = [
+          `${found.container}: ${found.image}, ${found.kind} ${found.serverVersion}, running${found.project ? ` (Compose project "${found.project}" in ${found.folder})` : ''}.`,
+          `Its databases would go to ${found.suggested} on local.hud.`,
+          found.databases.length ? 'Databases:' : 'It has no databases of its own.',
+          ...found.databases.map((db) => `- ${db.name}: ${db.objects} ${found.objects}, ${Math.round(db.bytes / 1024)} KB`),
+        ];
+        if (found.databases.length > 1) lines.push('', 'A container can hold other projects\' databases too. Adopt only the ones this project uses, and leave the container running if anything else still needs it.');
+        return lines.join('\n');
+      },
+    ),
+
+    tool(
+      'adopt_database',
+      'Adopt a database into local.hud',
+      "Copy one database out of a container local.hud does not run into a project's own database on local.hud: backed up to ~/.hud/backups first, loaded into an empty database with its own login, and checked by counting both sides. The source container is only read, never changed or stopped. The connection string is written to <folder>/env, never returned. Afterwards, point the project at it (its compose service becomes the local.hud provider; get_tool shows the example) and stop its old container when nothing else uses it.",
+      {
+        container: { type: 'string', description: 'The container to copy from, as docker ps shows it' },
+        database: { type: 'string', description: 'The database in it to copy, as inspect_container lists it' },
+        folder: { type: 'string', description: "The project's data folder as a full path, e.g. /Users/me/site-a/.hud, as its compose service mounts it" },
+        name: { type: 'string', pattern: '^[a-z0-9_]{1,63}$', description: "The database's name on local.hud. Left out: the project folder's name, which is what Docker Compose will ask for (site-a becomes site_a)" },
+        tool: { type: 'string', description: 'The local.hud tool version to adopt into, e.g. "mongo-8". Left out: the oldest one at least as new as the source' },
+        user: { type: 'string', description: "The source's admin user, only if it has one and its container was not started with it (MongoDB reads MONGO_INITDB_ROOT_USERNAME, PostgreSQL POSTGRES_USER)" },
+        password: { type: 'string', description: 'That user\'s password. Used once, inside the source container, and never stored' },
+        port: { type: 'integer', minimum: 1, maximum: 65535, description: "The port the server listens on inside its container, when not the engine's usual one" },
+      },
+      ['container', 'database', 'folder'],
+      { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      async (args, { progress }) => call('/api/adopt', args, progress, 'Next: make the project read <folder>/env (or its own config), switch its compose service to the local.hud provider, and stop the old container once nothing else uses it.'),
+    ),
+
+    tool(
       'sync_catalog',
       'Sync the catalog',
       'Fetch the tool files from GitHub, so tools added since this local.hud was released become available. Changes nothing that runs.',
@@ -334,4 +379,4 @@ export function hudTools(hud) {
 
 export const INSTRUCTIONS = `local.hud runs shared dev tools (databases, caches, search, queues, mail) once per machine, for every project. Each tool version has one address that works from containers on the plane network and from the host, e.g. postgres-16.hud.localhost:54316.
 
-Start with hud_status. Use list_tools to find a tool, get_tool for its addresses and the compose.yaml a project needs, start_tool before a project uses it. Prefer the compose example from get_tool over inventing connection settings. Deleting data and reading admin passwords are left to a person in the HUD page.`;
+Start with hud_status. Use list_tools to find a tool, get_tool for its addresses and the compose.yaml a project needs, start_tool before a project uses it. Prefer the compose example from get_tool over inventing connection settings. To move a project off a database container of its own, use inspect_container, then adopt_database for each database the project uses. Deleting data and reading admin passwords are left to a person in the HUD page.`;
