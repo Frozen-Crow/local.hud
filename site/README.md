@@ -20,7 +20,7 @@ npm run generate   # static site in .output/public
 | `app/components/ui/` | Shared pieces: buttons, the copyable command, code blocks, and the Headless UI menu, tabs and questions |
 | `app/data/site.ts` | The words: features, safety points, questions, commands |
 | `app/assets/css/main.css` | The colours and fonts, as Tailwind theme tokens |
-| `public/film/` | The launch film's poster. The film itself is on YouTube: https://youtu.be/2EER8OSqfP4 |
+| `public/film/` | The launch film's poster. The film itself is on YouTube: https://youtu.be/LH3U5kvjFes |
 
 ## The catalog
 

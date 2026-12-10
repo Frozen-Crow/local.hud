@@ -4,7 +4,7 @@
  * presses play, so YouTube's player (and its requests) load only then.
  * The privacy-enhanced domain sets no cookies before playback.
  */
-const VIDEO_ID = '2EER8OSqfP4';
+const VIDEO_ID = 'LH3U5kvjFes';
 const asset = useAsset();
 const POSTER = asset('/film/poster.jpg');
 const embed = `https://www.youtube-nocookie.com/embed/${VIDEO_ID}?autoplay=1&rel=0&modestbranding=1`;
