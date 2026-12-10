@@ -1,6 +1,6 @@
 {
   "name": "local.hud",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Provision, monitor and manage shared local dev tools from one page.",
   "homepage": "https://github.com/Frozen-Crow/local.hud#readme",
   "repository": {
