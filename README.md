@@ -349,5 +349,6 @@ buttons of a tool's own, and starting the HUD at login.
 
 ## License
 
-[MIT](LICENSE). Tool names and logos in `catalog/` belong to their owners;
-the logo files come from [Simple Icons](https://simpleicons.org) (CC0).
+[MIT](LICENSE). Tool names and logos in `catalog/` belong to their owners.
+Most logo files come from [Simple Icons](https://simpleicons.org) (CC0); the
+rest are each project's own mark, from its repository or website.

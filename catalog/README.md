@@ -263,9 +263,15 @@ A tool's logo is `<kind>.svg` beside its file: `postgres.svg` for
   tile in both themes, so use the brand's colour as it is.
 - Take it from [Simple Icons](https://simpleicons.org) when the tool is
   there: those are CC0. Set `fill` on the `<svg>` to the brand colour it
-  lists. Names and marks stay the trademarks of their owners.
+  lists.
+- Otherwise take the project's own mark, from its repository or website: a
+  favicon or icon file is usually the mark alone. Cut a wordmark down to its
+  mark (the lettering is too small to read on a card), and use the version
+  made for light backgrounds. Names and marks stay the trademarks of their
+  owners.
 - Plain SVG: no scripts, no links, nothing loaded from elsewhere, under 48 KB.
-  The HUD only ever shows it as an image.
+  The HUD only ever shows it as an image. An SVG that only wraps a PNG is not
+  one: a tool without a vector mark keeps its initial.
 
 ## Project databases
 
