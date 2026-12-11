@@ -11,6 +11,12 @@ stop them, see what they use, read their logs and manage the databases on them.
 Needs Node 20 or newer, and Docker with a recent Docker Compose: one that
 supports provider services, which is how projects get their databases.
 
+Give Docker room for what you run. Docker Desktop starts with a few gigabytes
+of memory, and a handful of databases, a Temporal and your projects' own
+containers fill that quickly: every Docker command, and so the HUD, slows
+down. 8 GB is comfortable for a busy plane (Docker Desktop: **Settings**,
+**Resources**). The HUD shows what each tool uses on its card.
+
 ```sh
 npm install -g local.hud
 hud                        # starts the HUD and opens http://hud.localhost:4830
@@ -21,6 +27,11 @@ tools keep running through an update, and their data stays where it was.
 `hud sync` fetches tools added to the catalog since your version was
 released, without updating local.hud itself. `hud --version` says which
 version you have.
+
+After an update the page shows the catalog your new version shipped with: a
+copy synced by the version before is set aside, so a stale file can never hide
+a newer one. Press **Sync catalog** (or run `hud sync`) to bring in what was
+added on GitHub since.
 
 Right after a release, npm can answer `No matching version found` for a few
 minutes, because it remembers the list of versions from before. Add
@@ -33,6 +44,12 @@ tools that keep their data on another (Unleash on PostgreSQL), and 18 new
 tools. A 0.2 copy cannot read those tool files, so `hud sync` skips them and
 says so. Nothing else changes for what you run: the tools you have keep their
 data, and MongoDB project databases and their `.hud/` folders work as before.
+
+**From 0.3.5, Temporal gives each project a namespace of its own.** Projects
+that used its `default` namespace keep working. To give one its own, declare
+Temporal as a Compose service (`engine: temporal`, see
+[A database per project](#a-database-per-project)) or press **New namespace**
+on Temporal's card, and point the project's `TEMPORAL_NAMESPACE` at it.
 
 **Keycloak keeps its realms in PostgreSQL 18** from 0.3.1.
 Realms made with an earlier version stay in its old built-in database, which
