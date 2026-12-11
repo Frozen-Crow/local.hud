@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useHud } from '../../composables/useHud.js';
 import { useToolActions } from '../../composables/useToolActions.js';
 import { buttonsFor } from '../../lib/buttons.js';
+import { databaseWords } from '../../lib/format.js';
 import Button from '../ui/Button.vue';
 import Dropdown from '../ui/Dropdown.vue';
 import DropdownItem from '../ui/DropdownItem.vue';
@@ -22,6 +23,8 @@ const hud = useHud();
 const act = useToolActions();
 
 const buttons = computed(() => buttonsFor(props.tool, props.surface));
+// The Databases button carries the tool's own word for them: Namespaces for Temporal.
+const labelOf = (button) => (button.id === 'databases' ? databaseWords(props.tool).Many : button.label);
 const main = computed(() => buttons.value.filter((button) => button.slot === 'main'));
 const menu = computed(() => buttons.value.filter((button) => button.slot === 'menu'));
 
@@ -40,7 +43,7 @@ function press(button) {
     :disabled="!button.enabled"
     @click="press(button)"
   >
-    {{ button.label }}
+    {{ labelOf(button) }}
     <span
       v-if="button.id === 'databases'"
       class="rounded-full bg-sunken px-1.5 font-mono text-[11px] text-muted tabular-nums"
@@ -57,7 +60,7 @@ function press(button) {
       :disabled="!button.enabled"
       @select="press(button)"
     >
-      {{ button.label }}
+      {{ labelOf(button) }}
     </DropdownItem>
   </Dropdown>
 </template>

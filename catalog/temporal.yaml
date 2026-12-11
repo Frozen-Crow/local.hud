@@ -40,3 +40,75 @@ usage:
   environment:
     TEMPORAL_ADDRESS: "{{host}}:{{ports.grpc}}"
     TEMPORAL_NAMESPACE: my-project
+
+# ---- A namespace per project --------------------------------------------------
+# What hud runs inside the container to give each project a namespace of its
+# own (see "Project databases" in catalog/README.md). A namespace has no login,
+# and its history is not something to save, so there are no saved copies.
+projects:
+  called: namespace
+  objects: workflows
+  login: false
+  env:
+    ADDRESS: "{{host}}:{{port}}"
+    NAMESPACE: "{{tenant}}"
+  reserved: [default, temporal-system]
+  shell: sh
+  prelude: |
+    t() { temporal "$@" --address "127.0.0.1:$HUD_PORT"; }
+    # hud keeps the folder that owns a namespace in its description: "hud dir=<folder>".
+    # One namespace's JSON on one line, or nothing.
+    info() { t operator namespace describe -n "$1" -o jsonl 2>/dev/null; }
+    # A field of that JSON, as the JSON writes it, without its quotes.
+    field() { sed -n "s/.*\"$1\":\"\(\([^\"\\\\]\|\\\\.\)*\)\".*/\1/p"; }
+    folder_of() { field description | sed -n 's/^hud dir=//p'; }
+    # The folder as the JSON writes it.
+    esc() { printf %s "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+    json() { if [ -z "$1" ]; then printf null; else printf '"%s"' "$1"; fi; }
+    workflows() { t workflow count -n "$1" 2>/dev/null | sed -n 's/^Total: *\([0-9]*\).*/\1/p'; }
+  scripts:
+    provision: |
+      found=$(info "$HUD_TENANT")
+      owner=$(printf %s "$found" | folder_of)
+      if [ -z "$found" ]; then
+        t operator namespace create -n "$HUD_TENANT" --retention 72h --description "hud dir=$HUD_DIR" >/dev/null
+        status=created
+        owner=""
+      elif [ -n "$owner" ] && [ "$owner" = "$(esc "$HUD_DIR")" ]; then
+        status=ok
+      elif [ "$HUD_ADOPT" = 1 ]; then
+        t operator namespace update -n "$HUD_TENANT" --description "hud dir=$HUD_DIR" >/dev/null
+        status=adopted
+      else
+        status=conflict
+      fi
+      empty=null
+      if [ "$status" != conflict ]; then
+        n=$(workflows "$HUD_TENANT")
+        if [ "${n:-0}" = 0 ]; then empty=true; else empty=false; fi
+      fi
+      echo "HUD_RESULT {\"status\":\"$status\",\"owner\":$(json "$owner"),\"empty\":$empty}"
+    inspect: |
+      found=$(info "$HUD_TENANT")
+      if [ -z "$found" ]; then
+        echo 'HUD_RESULT {"exists":false,"owner":null,"key":null,"empty":true}'
+      else
+        n=$(workflows "$HUD_TENANT")
+        empty=true; [ "${n:-0}" = 0 ] || empty=false
+        echo "HUD_RESULT {\"exists\":true,\"owner\":$(json "$(printf %s "$found" | folder_of)"),\"key\":null,\"empty\":$empty}"
+      fi
+    # Every namespace but the server's own.
+    list: |
+      first=1
+      printf 'HUD_RESULT ['
+      t operator namespace list -o jsonl | while IFS= read -r line; do
+        name=$(printf %s "$line" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
+        case "$name" in ''|temporal-system) continue ;; esac
+        [ "$first" = 1 ] || printf ,
+        first=0
+        printf '{"name":"%s","objects":%s,"bytes":0,"folder":%s}' "$name" "$(workflows "$name" || echo 0)" "$(json "$(printf %s "$line" | folder_of)")"
+      done
+      echo ']'
+    remove: |
+      t operator namespace delete -n "$HUD_TENANT" --yes >/dev/null
+      echo 'HUD_RESULT {}'

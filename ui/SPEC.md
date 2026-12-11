@@ -194,7 +194,9 @@ What each one does:
 - **Provision** starts a version for the first time. Its image is downloaded
   if it is not on this machine.
 - **Start** starts a stopped version. **Stop** stops it. Both keep its data.
-- **Databases** opens the panel on **Databases**, and shows how many there
+- **Databases** opens the panel on **Databases**. The card and the tab use
+  the tool's own word for them, `projects.called` in its file: **Namespaces**
+  for Temporal. It shows how many there
   are.
 - **How to connect** opens the panel on **Connect**. **Logs** opens it on
   **Logs**.
@@ -273,7 +275,11 @@ keep their data there.
   moment, so the version has to be running. Below is **Use it from a
   project**: the tool file's `usage`, as a sentence and a `compose.yaml`
   example with a copy button, filled in for the version shown.
-- **Databases.** Only for tools with `projects`. One row per project database:
+- **Databases.** Only for tools with `projects`, and named what the tool
+  calls them. A tool without saved copies (no `projects.archive`) has no Size
+  or Saved copy column and no **Save**; one without logins (`projects.login:
+  false`) copies its settings, the variables a project needs, in place of a
+  connection string. One row per project database:
   its name and folder, how many documents or rows it holds (the tool file's
   `projects.objects`), size, and the age and size of its saved
   copy. **New database** creates one. **Save** writes a copy into its project

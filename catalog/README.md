@@ -320,17 +320,21 @@ projects:
 
 | Field | Needed | What it is |
 | --- | --- | --- |
-| `objects` | yes | What its databases hold, plural: `documents`, `rows`. |
-| `archive` | yes | The file a project's saved copy goes in. A `.gz` name must hold a gzip stream. |
-| `env` | yes | Endings of the variables a project gets. The service's name goes in front. |
-| `url` | yes | The project's connection string. `{{tenant}}` is its database and login name, `{{tenant_password}}` its password. The other placeholders work as everywhere else, but never `{{password}}`: a project never gets the admin login. |
-| `reserved` | no | Database names the server uses itself. A project called one of them gets `<name>_app`. |
+| `called` | no | What one is called, singular: `database` (the default), `namespace`. The page names its tab and buttons with it. |
+| `login` | no | `true` (the default): each project gets a login and password of its own. `false` for a server without logins, such as Temporal: a project's space then belongs to its folder alone, and there is no key. |
+| `objects` | yes | What its databases hold, plural: `documents`, `rows`, `workflows`. |
+| `archive` | no | The file a project's saved copy goes in. A `.gz` name must hold a gzip stream. Leave it out, with the `empty`, `dump` and `restore` scripts, for a server whose data is not worth saving: there is then no **Save**, and `down` saves nothing. |
+| `env` | yes | The variables a project gets, by their endings. The service's name goes in front. A list (`[URI, URL]`) gives each one the `url`; a map gives each its own value: `{ ADDRESS: "{{host}}:{{port}}", NAMESPACE: "{{tenant}}" }`, which can use `{{url}}`, `{{tenant}}` and, with a login, `{{tenant_password}}`. |
+| `url` | with a list `env` | The project's connection string. `{{tenant}}` is its database and login name, `{{tenant_password}}` its password. The other placeholders work as everywhere else, but never `{{password}}`: a project never gets the admin login. |
+| `reserved` | no | Names the server uses itself. A project called one of them gets `<name>_app`. |
 | `shell` | no | `sh` (the default) or `bash`. |
 | `prelude` | no | Shell code put before every script: functions they share. |
-| `scripts` | yes | All seven below. |
+| `scripts` | yes | All seven below, or the first four without saved copies. |
 
-The section needs `password_file` on the tool: the scripts sign in as the
-admin with it.
+With logins, the section needs `password_file` on the tool: the scripts sign
+in as the admin with it. `catalog/temporal.yaml` is the example without logins
+or saved copies: a namespace per project, its owner kept in the namespace's
+description.
 
 ### What a script gets
 

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import { HudError } from '../utils/errors.js';
 import { isEnvName } from '../utils/names.js';
-import { SCRIPTS } from './projects.js';
+import { SAVE_SCRIPTS, SCRIPTS } from './projects.js';
 
 /**
  * The catalog: every dev tool the plane can run.
@@ -99,7 +99,7 @@ export const SECRET = '********';
  */
 
 /** The fields of a `projects:` section. */
-export const PROJECT_FIELDS = ['objects', 'archive', 'env', 'url', 'reserved', 'shell', 'prelude', 'scripts', 'adopt'];
+export const PROJECT_FIELDS = ['called', 'login', 'objects', 'archive', 'env', 'url', 'reserved', 'shell', 'prelude', 'scripts', 'adopt'];
 
 /** What `projects.adopt` may say: how to copy a database out of another container of the same engine. */
 export const ADOPT_FIELDS = ['images', 'shell', 'prelude', 'list', 'dump', 'count'];
@@ -449,35 +449,64 @@ function checkProjects(section, raw, fail) {
   if (!isObject(section)) fail('"projects" must be a mapping: objects, archive, env, url, shell, scripts (see "Project databases" in catalog/README.md)');
   const extra = Object.keys(section).find((key) => !PROJECT_FIELDS.includes(key));
   if (extra) fail(`"projects" has an unknown field "${extra}". Its fields are: ${PROJECT_FIELDS.join(', ')}`);
-  if (raw.password_file === undefined) fail('"projects" needs "password_file": the scripts sign in with it to create each project\'s database');
+  // The scripts sign in as the admin to make each project's login. A tool without logins needs none.
+  if (raw.password_file === undefined && section.login !== false) fail('"projects" needs "password_file": the scripts sign in with it to create each project\'s database');
+  const called = section.called ?? 'database';
+  if (!isText(called) || !/^[a-z][a-z ]{1,20}$/.test(called)) fail(`${where('called')} is what one is called, singular and in lowercase: database, namespace`);
+  const login = section.login ?? true;
+  if (typeof login !== 'boolean') fail(`${where('login')} is true (each project gets its own login, the default) or false`);
   if (!isText(section.objects) || !/^[a-z][a-z ]{1,20}$/.test(section.objects)) fail(`${where('objects')} is what its databases hold, plural and in lowercase: documents, rows`);
-  if (!isText(section.archive) || !/^[\w][\w.-]{0,60}$/.test(section.archive)) fail(`${where('archive')} is a file name such as current.archive.gz`);
-  if (!Array.isArray(section.env) || section.env.length === 0 || section.env.some((name) => !/^[A-Z][A-Z0-9_]*$/.test(String(name)))) {
+  // Saved copies are all or nothing: an archive name, and the scripts that make and load one.
+  const saves = section.archive !== undefined;
+  if (saves && (!isText(section.archive) || !/^[\w][\w.-]{0,60}$/.test(section.archive))) fail(`${where('archive')} is a file name such as current.archive.gz`);
+  const needed = saves ? SCRIPTS : SCRIPTS.filter((name) => !SAVE_SCRIPTS.includes(name));
+  if (section.url !== undefined && !isText(section.url)) fail(`${where('url')} is the project's connection string`);
+  const envIsMap = isObject(section.env);
+  if (envIsMap) {
+    if (Object.keys(section.env).length === 0) fail(`${where('env')} names at least one variable`);
+    for (const [name, value] of Object.entries(section.env)) {
+      if (!/^[A-Z][A-Z0-9_]*$/.test(name)) fail(`${where('env')} has "${name}": endings of variable names are capitals, digits and _`);
+      if (!isText(value)) fail(`${where(`env.${name}`)} is the value the project gets`);
+      if (placeholders(value).has('password')) fail(`${where(`env.${name}`)} cannot use {{password}}: a project never gets the admin login`);
+      if (placeholders(value).has('tenant_password') && !login) fail(`${where(`env.${name}`)} uses {{tenant_password}}, but there is no login`);
+      if (placeholders(value).has('url') && section.url === undefined) fail(`${where(`env.${name}`)} uses {{url}}, which is not set`);
+    }
+  } else if (!Array.isArray(section.env) || section.env.length === 0 || section.env.some((name) => !/^[A-Z][A-Z0-9_]*$/.test(String(name)))) {
     fail(`${where('env')} lists the endings of the variables a project gets, in capitals: [URI, URL]`);
+  } else if (section.url === undefined) {
+    fail(`${where('url')} is the project's connection string, which every variable in env gets`);
   }
-  if (!isText(section.url)) fail(`${where('url')} is the project's connection string`);
-  const inUrl = placeholders(section.url);
-  if (!inUrl.has('tenant') || !inUrl.has('tenant_password')) fail(`${where('url')} must use {{tenant}} and {{tenant_password}}: the project's own database and password`);
-  if (inUrl.has('password')) fail(`${where('url')} cannot use {{password}}: a project gets its own login, never the admin one`);
+  if (section.url !== undefined) {
+    const inUrl = placeholders(section.url);
+    if (login && (!inUrl.has('tenant') || !inUrl.has('tenant_password'))) fail(`${where('url')} must use {{tenant}} and {{tenant_password}}: the project's own database and password`);
+    if (!login && !inUrl.has('tenant')) fail(`${where('url')} must use {{tenant}}: the project's own ${called}`);
+    if (!login && inUrl.has('tenant_password')) fail(`${where('url')} uses {{tenant_password}}, but there is no login`);
+    if (inUrl.has('password')) fail(`${where('url')} cannot use {{password}}: a project gets its own login, never the admin one`);
+  }
   const reserved = section.reserved ?? [];
-  if (!Array.isArray(reserved) || reserved.some((name) => !/^[a-z0-9_]+$/.test(String(name)))) fail(`${where('reserved')} lists database names its own server uses`);
+  if (!Array.isArray(reserved) || reserved.some((name) => !/^[a-z0-9_-]+$/.test(String(name)))) fail(`${where('reserved')} lists names its own server uses`);
   const shell = section.shell ?? 'sh';
   if (!['bash', 'sh'].includes(shell)) fail(`${where('shell')} is bash or sh, whichever the image has`);
   if (section.prelude !== undefined && !isText(section.prelude)) fail(`${where('prelude')} is shell code shared by every script`);
-  if (!isObject(section.scripts)) fail(`${where('scripts')} needs every one of: ${SCRIPTS.join(', ')}`);
-  const missing = SCRIPTS.find((name) => !isText(section.scripts[name]));
-  if (missing) fail(`${where(`scripts.${missing}`)} is missing. Every one of these is needed: ${SCRIPTS.join(', ')}`);
+  if (!isObject(section.scripts)) fail(`${where('scripts')} needs every one of: ${needed.join(', ')}`);
+  const missing = needed.find((name) => !isText(section.scripts[name]));
+  if (missing) fail(`${where(`scripts.${missing}`)} is missing. Every one of these is needed: ${needed.join(', ')}`);
   const unknownScript = Object.keys(section.scripts).find((name) => !SCRIPTS.includes(name));
   if (unknownScript) fail(`${where('scripts')} has an unknown script "${unknownScript}"`);
+  const stray = !saves && SAVE_SCRIPTS.find((name) => section.scripts[name] !== undefined);
+  if (stray) fail(`${where(`scripts.${stray}`)} is only for saved copies: give an "archive" too, or leave out ${SAVE_SCRIPTS.join(', ')}`);
   return {
+    called,
+    login,
+    saves,
     objects: section.objects,
-    archive: section.archive,
-    env: section.env.map(String),
-    url: section.url,
+    archive: saves ? section.archive : null,
+    env: envIsMap ? { ...section.env } : section.env.map(String),
+    url: section.url ?? null,
     reserved: reserved.map(String),
     shell,
     prelude: section.prelude ?? null,
-    scripts: Object.fromEntries(SCRIPTS.map((name) => [name, section.scripts[name]])),
+    scripts: Object.fromEntries(needed.map((name) => [name, section.scripts[name]])),
     adopt: section.adopt === undefined ? null : checkAdopt(section.adopt, fail),
   };
 }
@@ -533,6 +562,34 @@ function checkNeeds(list, kind, fail) {
 
 const loaded = new Map();
 let syncedDir = null;
+
+/** This copy of hud's version, from its package.json. */
+const HUD_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+
+/** Compare two versions like 0.3.10 and 0.3.9, part by part. */
+export function compareVersions(a, b) {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return Math.sign(d);
+  }
+  return 0;
+}
+
+/**
+ * Whether a synced catalog may be read on top of the shipped one. One synced
+ * by an older hud is set aside: after an upgrade the files that shipped are at
+ * least as new, and a stale synced file would hide them until the next sync.
+ */
+function syncedByThisVersion(dir) {
+  try {
+    const stamp = JSON.parse(readFileSync(join(dir, '.synced.json'), 'utf8'));
+    return Boolean(stamp.hud) && compareVersions(stamp.hud, HUD_VERSION) >= 0;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Also read the catalog that was synced into this folder. Called once by a
@@ -650,7 +707,7 @@ export function readCatalog(dir = CATALOG_DIR) {
   // Whatever of it is usable is used; the rest is reported.
   const problems = [];
   let synced = false;
-  if (dir === CATALOG_DIR && syncedDir && existsSync(join(syncedDir, 'taxonomy.yaml'))) {
+  if (dir === CATALOG_DIR && syncedDir && existsSync(join(syncedDir, 'taxonomy.yaml')) && syncedByThisVersion(syncedDir)) {
     try {
       const newer = mergeTaxonomy(taxonomy, readTaxonomy(syncedDir));
       const overlay = readFolder(syncedDir, newer, 'synced');
@@ -788,7 +845,10 @@ function instances(definition, config) {
         ? {
             ...definition.projects,
             // Everything but the project's own name and password is known now.
-            url: fill(definition.projects.url, { ...vars, tenant: '{{tenant}}', tenant_password: '{{tenant_password}}' }),
+            url: definition.projects.url === null ? null : fill(definition.projects.url, { ...vars, tenant: '{{tenant}}', tenant_password: '{{tenant_password}}' }),
+            env: Array.isArray(definition.projects.env)
+              ? definition.projects.env
+              : fill(definition.projects.env, { ...vars, tenant: '{{tenant}}', tenant_password: '{{tenant_password}}', url: '{{url}}' }),
           }
         : null,
       passwordFile: definition.passwordFile,

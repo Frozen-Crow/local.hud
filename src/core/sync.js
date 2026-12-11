@@ -135,7 +135,9 @@ export async function syncCatalog(home, { fetcher = fetch, repo = repository() }
   rmSync(next, { recursive: true, force: true });
   mkdirSync(next, { recursive: true });
   for (const file of files) writeFileSync(join(next, file.name), file.text);
-  writeFileSync(join(next, STAMP), `${JSON.stringify({ at, from: repo.url, branch: repo.branch, files: files.length }, null, 2)}\n`);
+  // Which hud synced it: a copy synced by an older hud is set aside after an upgrade (see catalog.js).
+  const hud = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+  writeFileSync(join(next, STAMP), `${JSON.stringify({ at, from: repo.url, branch: repo.branch, files: files.length, hud }, null, 2)}\n`);
   rmSync(old, { recursive: true, force: true });
   if (existsSync(syncedDir(home))) renameSync(syncedDir(home), old);
   renameSync(next, syncedDir(home));

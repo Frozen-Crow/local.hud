@@ -32,8 +32,10 @@ export function useToolActions() {
         title: `Delete ${tool.name} and all of its data?`,
         body: [
           `This removes ${tool.name} and deletes everything stored in it. It cannot be undone.`,
-          tool.hasDatabases
+          tool.hasDatabases && tool.databaseSaves
             ? 'Projects that saved their database keep that copy in their own folder and load it again on their next start.'
+            : tool.hasDatabases
+              ? `Every ${tool.databaseCalled ?? 'database'} on it is deleted with it.`
             : tool.needs.length
               ? `Its database on ${tool.needs.map((need) => need.id).join(' and ')} is deleted too.`
               : 'Nothing else on the plane is affected.',

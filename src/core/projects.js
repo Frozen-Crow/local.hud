@@ -27,6 +27,9 @@ import { flush } from '../utils/files.js';
 /** The names of the scripts every `projects:` section has. */
 export const SCRIPTS = ['provision', 'inspect', 'list', 'remove', 'empty', 'dump', 'restore'];
 
+/** The scripts only a tool that keeps saved copies has (one with an `archive`). */
+export const SAVE_SCRIPTS = ['empty', 'dump', 'restore'];
+
 /**
  * What a script may read from its environment. catalog/README.md lists them.
  * Each port is also there by name: HUD_PORT_NATIVE for a port called "native".
@@ -139,18 +142,47 @@ export async function remove(tool, tenant) {
 }
 
 /** The connection string a project uses, from containers and from the host alike. */
-export function connectionString(tool, tenant, password) {
-  return spec(tool).url.replaceAll('{{tenant}}', tenant).replaceAll('{{tenant_password}}', password);
+export function connectionString(tool, tenant, password = '') {
+  const url = spec(tool).url;
+  return url === null ? null : url.replaceAll('{{tenant}}', tenant).replaceAll('{{tenant_password}}', password);
 }
+
+/** Whether the tool keeps a saved copy of each project's database in its folder. */
+export const keepsCopies = (tool) => Boolean(tool.projects?.archive);
+
+/** Whether each project gets a login and password of its own. */
+export const hasLogin = (tool) => tool.projects?.login !== false;
 
 /** Where a project keeps its saved copy of this tool's database. */
 export function archivePath(folder, tool) {
+  if (!keepsCopies(tool)) throw new HudError(`${tool.name} keeps no saved copies`);
   return join(folder, tool.kind, spec(tool).archive);
 }
 
+/** The endings of the variables a project gets: URI, URL, or ADDRESS and NAMESPACE. */
+export const envSuffixes = (tool) => (Array.isArray(spec(tool).env) ? spec(tool).env : Object.keys(spec(tool).env));
+
 /** The variable names a project gets, for a Compose service with this prefix. */
 export function envNames(tool, prefix) {
-  return spec(tool).env.map((suffix) => `${prefix}_${suffix}`);
+  return envSuffixes(tool).map((suffix) => `${prefix}_${suffix}`);
+}
+
+/**
+ * What each variable holds for one project, by ending: the connection string
+ * for every one of a list, or each template of a map filled in.
+ *
+ * @returns {Record<string, string>}
+ */
+export function envValues(tool, tenant, password = '') {
+  const env = spec(tool).env;
+  const url = connectionString(tool, tenant, password);
+  if (Array.isArray(env)) return Object.fromEntries(env.map((suffix) => [suffix, url]));
+  return Object.fromEntries(
+    Object.entries(env).map(([suffix, template]) => [
+      suffix,
+      template.replaceAll('{{tenant}}', tenant).replaceAll('{{tenant_password}}', password).replaceAll('{{url}}', url ?? ''),
+    ]),
+  );
 }
 
 /**
@@ -162,6 +194,7 @@ export function envNames(tool, prefix) {
  * and never be repaired.
  */
 export async function load(tool, tenant, archive) {
+  if (!keepsCopies(tool)) throw new HudError(`${tool.name} keeps no saved copies to load`);
   const result = await script(tool, 'restore', project({ tenant }), { stdin: createReadStream(archive) });
   if (result.code !== 0) {
     await ask(tool, 'empty', project({ tenant })).catch(() => {});
@@ -179,6 +212,7 @@ export async function load(tool, tenant, archive) {
  * @returns {Promise<number>} size of the new archive in bytes
  */
 export async function save(tool, tenant, archive) {
+  if (!keepsCopies(tool)) throw new HudError(`${tool.name} keeps no saved copies`);
   removeLeftovers(archive);
   const partial = `${archive}.tmp-${process.pid}`;
   try {

@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useClock } from '../../composables/useClock.js';
 import { useHud } from '../../composables/useHud.js';
-import { uptime } from '../../lib/format.js';
+import { databaseWords, uptime } from '../../lib/format.js';
 import { jobWord } from '../../lib/states.js';
 import DatabaseList from '../databases/DatabaseList.vue';
 import SlideOver from '../ui/SlideOver.vue';
@@ -45,7 +45,7 @@ const tabs = computed(() => {
   return [
     { key: 'connect', label: 'Connect' },
     ...(tool.value.hasDatabases
-      ? [{ key: 'databases', label: 'Databases', count: hud.databases(tool.value.id).length }]
+      ? [{ key: 'databases', label: databaseWords(tool.value).Many, count: hud.databases(tool.value.id).length }]
       : []),
     { key: 'logs', label: 'Logs' },
   ];

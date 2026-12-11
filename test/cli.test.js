@@ -55,7 +55,7 @@ test('metadata declares the options for every command Compose will call', () => 
     // Compose passes a command only the options declared for it.
     assert.deepEqual(Object.keys(byName), ['engine', 'version', 'env']);
     assert.equal(byName.engine.required, true);
-    assert.equal(byName.version.required, true);
+    assert.equal(byName.version.required, false, 'needed only by engines that come in versions, which hud checks');
     assert.equal(byName.env.required, false);
   }
 });
@@ -64,7 +64,7 @@ test('up refuses an engine whose tool file gives projects no database of their o
   const result = provider('up', ['--engine=redis', '--version=7']);
   assert.equal(result.status, 1);
   assert.deepEqual(result.messages, [
-    { type: 'error', message: 'hud: engine "redis" cannot give a project its own database (it can on: clickhouse, couchdb, mariadb, mongo, mysql, pgvector, postgres, timescaledb)' },
+    { type: 'error', message: 'hud: engine "redis" cannot give a project its own database (it can on: clickhouse, couchdb, mariadb, mongo, mysql, pgvector, postgres, timescaledb, temporal)' },
   ]);
   assert.match(provider('up', ['--engine=oracle', '--version=1']).messages[0].message, /engine "oracle" cannot give/);
 });

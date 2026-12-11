@@ -46,8 +46,8 @@ const PARAMETERS = [
   },
   {
     name: 'version',
-    description: 'Major version of the engine, for example "7"',
-    required: true,
+    description: 'Major version of the engine, for example "7". Needed for engines that come in versions',
+    required: false,
     type: 'string',
   },
   {
@@ -98,7 +98,10 @@ async function context({ project: projectName, service, options }) {
     throw new HudError(`engine "${options.engine ?? ''}" cannot give a project its own database (it can on: ${engines.join(', ')})`);
   }
   // Refused before anything is read or touched.
-  if (versionsOf(kind).length) resolveVersion(kind, options.version);
+  if (versionsOf(kind).length) {
+    if (!options.version) throw new HudError(`say which version of ${kind}, e.g. version: "${versionsOf(kind)[0]}". It has ${versionsOf(kind).join(', ')}`);
+    resolveVersion(kind, options.version);
+  }
   if (options.env !== undefined && !isEnvName(options.env)) {
     throw new HudError(`option env: "${options.env}" is not a usable variable name`);
   }
@@ -150,33 +153,38 @@ async function up(ctx) {
   const folder = project.openFolder(ctx.folderPath);
 
   return withLock(project.lockFile(folder), async () => {
+    const called = inst.projects.called;
     // The password is stored before the login is made. Whichever step a crash
-    // interrupts, the next `up` finds a state it can continue from.
-    const password = project.readTenant(folder, inst.kind)?.password ?? project.newPassword();
-    project.writeTenant(folder, inst.kind, {
-      database: tenant,
-      username: tenant,
-      password,
-      instance: inst.service,
-    });
+    // interrupts, the next `up` finds a state it can continue from. A tool
+    // without logins (Temporal's namespaces) has none to store.
+    let password = '';
+    if (projects.hasLogin(inst)) {
+      password = project.readTenant(folder, inst.kind)?.password ?? project.newPassword();
+      project.writeTenant(folder, inst.kind, {
+        database: tenant,
+        username: tenant,
+        password,
+        instance: inst.service,
+      });
+    }
 
     const login = await provision(ctx, {
       tenant,
       password,
-      key: project.keyOf(password),
+      key: password ? project.keyOf(password) : '',
       dir: folder,
       adopt: process.env.HUD_ADOPT === '1',
     });
     if (login.status === 'conflict') {
       const owner = login.owner ? `another folder (${login.owner})` : 'something other than this folder';
-      throw new HudError(`database ${tenant} on ${inst.service} belongs to ${owner}`, {
-        hint: `Give this project its own name (docker compose -p <name> up, or "name:" in the compose file), or take the database over with HUD_ADOPT=1`,
+      throw new HudError(`${called} ${tenant} on ${inst.service} belongs to ${owner}`, {
+        hint: `Give this project its own name (docker compose -p <name> up, or "name:" in the compose file), or take the ${called} over with HUD_ADOPT=1`,
       });
     }
 
     // Guard: an archive is loaded only into an empty database.
-    const archive = projects.archivePath(folder, inst);
-    const load = login.empty === true && project.hasData(archive);
+    const archive = projects.keepsCopies(inst) ? projects.archivePath(folder, inst) : null;
+    const load = archive !== null && login.empty === true && project.hasData(archive);
     if (load) {
       protocol.info(`loading ${shown(folder, archive)} into ${inst.service}`);
       await projects.load(inst, tenant, archive).catch((err) => {
@@ -187,10 +195,14 @@ async function up(ctx) {
       });
     }
 
+    const values = projects.envValues(inst, tenant, password);
     const uri = projects.connectionString(inst, tenant, password);
+    if (options.env && uri === null) {
+      throw new HudError(`option env: gives one variable the connection string, and ${inst.title} has none: it sets ${projects.envSuffixes(inst).join(' and ')}`);
+    }
     const prefix = safeEnvPrefix(service);
     const exact = options.env ? { [options.env]: uri } : {};
-    const named = (p) => Object.fromEntries(projects.envNames(inst, p).map((name) => [name, uri]));
+    const named = (p) => Object.fromEntries(Object.entries(values).map(([suffix, value]) => [`${p}_${suffix}`, value]));
     const onDisk = { ...named(prefix), ...exact };
     const before = project.readEnvFile(folder);
     const replaced = Object.fromEntries(
@@ -201,7 +213,7 @@ async function up(ctx) {
     project.updateEnvFile(folder, onDisk);
 
     // Compose adds the service name in front: mongodb -> MONGODB_URI.
-    for (const suffix of inst.projects.env) protocol.setenv(suffix, uri);
+    for (const [suffix, value] of Object.entries(values)) protocol.setenv(suffix, value);
     // It keeps hyphens and dots in that prefix (my-db -> MY-DB_URI), which no
     // shell or config loader can read, so such services also get MY_DB_URI.
     const usable = prefix === composeEnvPrefix(service) ? {} : named(prefix);
@@ -232,7 +244,7 @@ async function up(ctx) {
     protocol.info(
       load
         ? `loaded ${shown(folder, archive)} into ${inst.service} as database ${tenant}`
-        : `database ${tenant} ready on ${inst.service}`,
+        : `${called} ${tenant} ready on ${inst.service}`,
     );
     return 0;
   });
@@ -320,6 +332,8 @@ async function save(ctx) {
   // A folder that was never brought up has nothing to save, and `down` must
   // not be the thing that creates it.
   if (!existsSync(ctx.folderPath)) return protocol.info(`nothing to save for ${tenant}`);
+  // A tool without saved copies (Temporal's namespaces) has nothing to save.
+  if (!projects.keepsCopies(inst)) return protocol.info(`${inst.projects.called} ${tenant} stays on ${inst.service}; ${inst.title} keeps no saved copies`);
   const folder = project.openFolder(ctx.folderPath);
 
   return withLock(project.lockFile(folder), async () => {

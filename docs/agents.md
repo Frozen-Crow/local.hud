@@ -64,7 +64,7 @@ is not running, the same way `hud` does.
 | `restart_tool` | Restart a tool and wait until it is ready |
 | `remove_tool` | Remove a tool's container. Its data is kept |
 | `tool_logs` | The last lines a tool wrote |
-| `list_databases` | The project databases on a tool that keeps one per project (MongoDB, PostgreSQL, TimescaleDB, pgvector, MySQL, MariaDB, ClickHouse, CouchDB) |
+| `list_databases` | The project databases on a tool that keeps one per project (MongoDB, PostgreSQL, TimescaleDB, pgvector, MySQL, MariaDB, ClickHouse, CouchDB), and Temporal's namespaces |
 | `create_database` | A database and login for a project folder. The connection string goes to the folder's `env` file |
 | `save_database` | Save a project database into its folder now |
 | `inspect_container` | What is in a database container local.hud does not run: engine, version, and every database with exact counts. Reads only |

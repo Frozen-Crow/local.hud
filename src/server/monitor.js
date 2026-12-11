@@ -152,6 +152,10 @@ export class Monitor {
           hasDatabases: tool.databases,
           // What a project's database holds, for the Databases tab: documents, rows.
           databaseObjects: tool.projects?.objects ?? null,
+          // What the Databases tab calls one (database, namespace), and what it can do with one.
+          databaseCalled: tool.projects?.called ?? null,
+          databaseSaves: Boolean(tool.projects?.archive),
+          databaseLogin: tool.projects ? tool.projects.login !== false : null,
           // Databases it keeps on other tools, and the tools that keep one on it.
           needs: tool.needs.map((need) => ({ id: need.id, database: need.tenant })),
           usedBy: this.tools.filter((other) => other.needs.some((need) => need.id === tool.id)).map((other) => other.id),
@@ -241,8 +245,17 @@ export class Monitor {
    */
   async #ensureNetwork() {
     if (this.networkReady) return;
+    // Usually it is there already, and finding that out needs no lock.
+    const found = await run('docker', ['network', 'inspect', '-f', '{{.Name}}', this.config.plane]);
+    if (found.code === 0) {
+      this.networkReady = true;
+      return;
+    }
+    // Creating it does. A tool being started holds the lock while Compose
+    // works, so do not wait for it: the page must show what there is now, and
+    // the next round tries again.
     try {
-      await withPlaneLock(this.home, () => ensureNetwork(this.config));
+      await withPlaneLock(this.home, () => ensureNetwork(this.config), { timeoutMs: 2_000 });
       this.networkReady = true;
     } catch (err) {
       console.error(err.message);

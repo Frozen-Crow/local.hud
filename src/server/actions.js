@@ -196,10 +196,16 @@ function databaseTool(ctx, id) {
 function databaseName(t, name) {
   if (!/^[a-z0-9_]{1,63}$/.test(String(name)) || t.projects.reserved.includes(name)) {
     throw new HudError(
-      `"${name}" cannot be a database name. Use lowercase letters, digits and underscores (at most 63)`,
+      `"${name}" cannot be a ${t.projects.called} name. Use lowercase letters, digits and underscores (at most 63)`,
     );
   }
   return name;
+}
+
+/** The variables a project's env file gets for one of its databases on a tool. */
+function envFileFor(t, tenant, password) {
+  const values = projects.envValues(t, tenant, password);
+  return Object.fromEntries(Object.entries(values).map(([suffix, value]) => [`${t.kind.toUpperCase()}_${suffix}`, value]));
 }
 
 async function requireRunning(t) {
@@ -209,7 +215,7 @@ async function requireRunning(t) {
 /** The folder a database was created for, as its login records it. */
 async function folderOf(t, name) {
   const found = (await projects.list(t)).find((db) => db.name === name);
-  if (!found) throw new HudError(`there is no database "${name}" on ${t.name}`);
+  if (!found) throw new HudError(`there is no ${t.projects.called} "${name}" on ${t.name}`);
   return found.folder;
 }
 
@@ -226,21 +232,24 @@ export function createDatabase(ctx, id, { name, folder } = {}) {
   if (!isAbsolute(path)) throw new HudError('give the folder as a full path, for example ~/Projects/site-a/.hud');
   path = resolve(path);
 
-  return ctx.jobs.start({ tool: t.id, action: 'create-database', title: `Create database ${tenant}` }, async () => {
+  const called = t.projects.called;
+  return ctx.jobs.start({ tool: t.id, action: 'create-database', title: `Create ${called} ${tenant}` }, async () => {
     await requireRunning(t);
     const dir = project.openFolder(path);
     return withLock(project.lockFile(dir), async () => {
-      const password = project.readTenant(dir, t.kind)?.password ?? project.newPassword();
-      project.writeTenant(dir, t.kind, { database: tenant, username: tenant, password, instance: t.service });
-      const login = await projects.provision(t, { tenant, password, key: project.keyOf(password), dir });
+      let password = '';
+      if (projects.hasLogin(t)) {
+        password = project.readTenant(dir, t.kind)?.password ?? project.newPassword();
+        project.writeTenant(dir, t.kind, { database: tenant, username: tenant, password, instance: t.service });
+      }
+      const login = await projects.provision(t, { tenant, password, key: password ? project.keyOf(password) : '', dir });
       if (login.status === 'conflict') {
         throw new HudError(
-          `database ${tenant} already exists on ${t.name}${login.owner ? ` and belongs to ${shown(login.owner)}` : ''}`,
+          `${called} ${tenant} already exists on ${t.name}${login.owner ? ` and belongs to ${shown(login.owner)}` : ''}`,
         );
       }
-      const uri = projects.connectionString(t, tenant, password);
-      project.updateEnvFile(dir, Object.fromEntries(projects.envNames(t, t.kind.toUpperCase()).map((name) => [name, uri])));
-      return `Created. Its connection string is in ${shown(join(dir, 'env'))}`;
+      project.updateEnvFile(dir, envFileFor(t, tenant, password));
+      return `Created. ${projects.hasLogin(t) ? 'Its connection string is' : 'Its settings are'} in ${shown(join(dir, 'env'))}`;
     });
   });
 }
@@ -249,6 +258,7 @@ export function createDatabase(ctx, id, { name, folder } = {}) {
 export function saveDatabase(ctx, id, name) {
   const t = databaseTool(ctx, id);
   const tenant = databaseName(t, name);
+  if (!projects.keepsCopies(t)) throw new HudError(`${t.name} keeps no saved copies: a ${t.projects.called} stays on the server`);
   return ctx.jobs.start({ tool: t.id, action: 'save-database', title: `Save database ${tenant}` }, async () => {
     await requireRunning(t);
     const folder = await folderOf(t, tenant);
@@ -268,11 +278,11 @@ export function saveDatabase(ctx, id, name) {
 export function removeDatabase(ctx, id, name) {
   const t = databaseTool(ctx, id);
   const tenant = databaseName(t, name);
-  return ctx.jobs.start({ tool: t.id, action: 'remove-database', title: `Delete database ${tenant}` }, async () => {
+  return ctx.jobs.start({ tool: t.id, action: 'remove-database', title: `Delete ${t.projects.called} ${tenant}` }, async () => {
     await requireRunning(t);
     await folderOf(t, tenant); // refuses a name that is not there
     await projects.remove(t, tenant);
-    return 'Deleted from the server. A saved copy in the project folder, if any, is untouched';
+    return projects.keepsCopies(t) ? 'Deleted from the server. A saved copy in the project folder, if any, is untouched' : 'Deleted from the server';
   });
 }
 
@@ -282,6 +292,10 @@ export async function databaseUri(ctx, id, name) {
   const tenant = databaseName(t, name);
   await requireRunning(t);
   const folder = await folderOf(t, tenant);
+  // Without logins there is nothing secret: the settings are the variables themselves.
+  if (!projects.hasLogin(t)) {
+    return Object.entries(envFileFor(t, tenant, '')).map(([name, value]) => `${name}=${value}`).join('\n');
+  }
   const login = folder ? project.readTenant(folder, t.kind) : null;
   if (!login) {
     throw new HudError(

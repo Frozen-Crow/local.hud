@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
@@ -121,6 +121,24 @@ test('a tool file this hud is too old to read is kept out of use and reported, a
   assert.ok(findTool(real, 'demo'));
   assert.equal(findTool(real, 'future'), undefined);
   assert.match(readCatalog().problems[0], /^catalog\/future\.yaml: unknown field "teleport"/);
+});
+
+test('a copy synced by an older hud is set aside after an upgrade, so it cannot hide newer shipped files', async () => {
+  const home = newHome();
+  const { fetcher } = github({ 'taxonomy.yaml': shipped('taxonomy.yaml'), 'demo.yaml': demo() });
+  await syncCatalog(home, { fetcher, repo });
+  const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  assert.equal(lastSync(home).hud, version, 'the sync says which hud made it');
+  useSyncedCatalog(syncedDir(home));
+  assert.ok(findTool(real, 'demo'), 'made by this version: used');
+
+  const stamp = join(syncedDir(home), '.synced.json');
+  for (const older of [{ ...lastSync(home), hud: '0.0.1' }, { ...lastSync(home), hud: undefined }]) {
+    writeFileSync(stamp, JSON.stringify(older));
+    useSyncedCatalog(syncedDir(home));
+    assert.equal(findTool(real, 'demo'), undefined, `made by ${older.hud ?? 'a hud that did not say'}: set aside`);
+    assert.equal(findTool(real, 'redis-7').source, 'built-in');
+  }
 });
 
 test('a synced catalog that cannot live beside the built-in one is not used at all', async () => {

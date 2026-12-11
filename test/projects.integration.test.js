@@ -59,6 +59,14 @@ const WRITE = {
     count: (tool, url) => Number(sh('docker', ['exec', '-i', tool.container, 'psql', '-tA', url, '-c', "SELECT count(*) FROM things WHERE embedding <-> '[1,2,3]' = 0"]).stdout.trim()),
     other: (tool, url, otherDb) => sh('docker', ['exec', '-i', tool.container, 'psql', '-v', 'ON_ERROR_STOP=1', url.replace(/\/[^/]+$/, `/${otherDb}`), '-c', 'SELECT 1']),
   },
+  // Temporal's namespaces: a workflow started with no worker stays Running, which is enough to count.
+  temporal: (() => {
+    const t = (tool, args) => sh('docker', ['exec', tool.container, 'temporal', ...args, '--address', `127.0.0.1:${tool.port}`]);
+    return {
+      write: (tool, env) => t(tool, ['workflow', 'start', '-n', env.NAMESPACE, '--type', 'hud-check', '--task-queue', 'hud-check', '--workflow-id', 'hud-check-1']),
+      count: (tool, env) => Number(/Total:\s*(\d+)/.exec(t(tool, ['workflow', 'count', '-n', env.NAMESPACE]).stdout)?.[1] ?? NaN),
+    };
+  })(),
   clickhouse: (() => {
     const run = (tool, url, query) => {
       const u = new URL(url);
@@ -122,6 +130,39 @@ describe('project databases, on every tool that offers them', { skip: !enabled &
       const folder = join(root, `${tool.kind}-site`, '.hud');
       const elsewhere = join(root, `${tool.kind}-copy`, '.hud');
       mkdirSync(join(folder, tool.kind), { recursive: true });
+
+      // Without logins (Temporal's namespaces) a namespace belongs to a folder, and that is all.
+      if (tool.projects.login === false) {
+        const request = { tenant: 'site_a', password: '', key: '', dir: folder };
+        assert.deepEqual(await projects.provision(tool, request), { status: 'created', owner: null, empty: true });
+        assert.deepEqual(await projects.provision(tool, request), { status: 'ok', owner: folder, empty: true });
+        const other = { ...request, dir: elsewhere };
+        assert.deepEqual(await projects.provision(tool, other), { status: 'conflict', owner: folder, empty: null }, 'another folder is refused');
+        assert.equal((await projects.provision(tool, { ...other, adopt: true })).status, 'adopted');
+        assert.equal((await projects.provision(tool, request)).status, 'conflict', 'and from then on the first folder is the stranger');
+        assert.equal((await projects.provision(tool, { ...request, adopt: true })).status, 'adopted');
+
+        const env = projects.envValues(tool, 'site_a');
+        assert.ok(Object.values(env).includes('site_a'), 'the project is told its own namespace');
+        const wrote = io.write(tool, env);
+        assert.equal(wrote.status, 0, wrote.stderr);
+        let counted;
+        for (let i = 0; i < 20; i += 1) {
+          counted = (await projects.list(tool)).find((db) => db.name === 'site_a');
+          if (counted?.objects >= 1) break;
+          await new Promise((r) => setTimeout(r, 500));
+        }
+        assert.equal(counted.folder, folder);
+        assert.equal(counted.objects, 1);
+        assert.deepEqual(await projects.inspect(tool, 'site_a'), { exists: true, owner: folder, key: null, empty: false });
+        assert.equal(io.count(tool, env), 1);
+        await projects.remove(tool, 'site_a');
+        assert.equal((await projects.inspect(tool, 'site_a')).exists, false);
+        assert.equal(projects.keepsCopies(tool), tool.projects.archive !== null);
+        planeCompose('rm', '--stop', '--force', '-v', tool.service);
+        return;
+      }
+
       const password = 'a1b2c3d4e5f6a7b8c9d0';
       const request = { tenant: 'site_a', password, key: keyOf(password), dir: folder };
       const url = projects.connectionString(tool, 'site_a', password);

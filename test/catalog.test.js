@@ -204,7 +204,7 @@ test('a problem in a tool file is reported with the file name and what to do', (
     [(d) => (d.projects = { ...projectsSection(), url: 'demo://{{tenant}}:{{tenant_password}}@{{host}}?admin={{password}}' }), /cannot use \{\{password\}\}: a project gets its own login/],
     [(d) => (d.projects = { ...projectsSection(), url: 'demo://{{tenant}}:{{tenant_password}}@{{nope}}' }), /unknown placeholder \{\{nope\}\} in "projects\.url"/],
     [(d) => (d.projects = { ...projectsSection(), shell: 'zsh' }), /"projects\.shell" is bash or sh/],
-    [(d) => (d.projects = { ...projectsSection(), reserved: ['Admin'] }), /"projects\.reserved" lists database names/],
+    [(d) => (d.projects = { ...projectsSection(), reserved: ['Admin'] }), /"projects\.reserved" lists names its own server uses/],
     [(d) => { const p = projectsSection(); delete p.scripts.dump; d.projects = p; }, /"projects\.scripts\.dump" is missing\. Every one of these is needed: provision, inspect, list, remove, empty, dump, restore/],
     [(d) => { const p = projectsSection(); p.scripts.backup = 'x'; d.projects = p; }, /"projects\.scripts" has an unknown script "backup"/],
 
@@ -562,6 +562,39 @@ test('catalog/README.md describes every field and placeholder, and nothing that 
   // What a tool file may set on its service is listed word for word.
   for (const key of SERVICE_KEYS) assert.ok(readme.includes(`\`${key}\``), `catalog/README.md names "${key}"`);
   assert.deepEqual(column('Placeholders').sort(), [...PLACEHOLDERS.map((name) => `{{${name}}}`), '{{ports.<name>}}'].sort());
+});
+
+test('a projects section can be namespaces without logins or saved copies, with variables of their own', () => {
+  const base = () => {
+    const p = projectsSection();
+    for (const name of ['empty', 'dump', 'restore']) delete p.scripts[name];
+    delete p.archive;
+    delete p.url;
+    return { ...p, called: 'namespace', login: false, env: { ADDRESS: '{{host}}:{{port}}', NAMESPACE: '{{tenant}}' } };
+  };
+  const ok = checkDefinition('demo', { ...full(), projects: base() }).projects;
+  assert.equal(ok.called, 'namespace');
+  assert.equal(ok.login, false);
+  assert.equal(ok.archive, null);
+  assert.deepEqual(Object.keys(ok.scripts), ['provision', 'inspect', 'list', 'remove']);
+  withCatalog({ 'demo.yaml': yamlOf({ ...full(), projects: base() }) }, (dir) => {
+    const [three] = catalog(real, dir);
+    assert.deepEqual(three.projects.env, { ADDRESS: 'demo-3.hud.localhost:20003', NAMESPACE: '{{tenant}}' }, 'known now, but the project');
+  });
+  const refusals = [
+    [(p) => (p.called = 'Namespaces!'), /"projects\.called" is what one is called/],
+    [(p) => (p.login = 'no'), /"projects\.login" is true/],
+    [(p) => (p.scripts.dump = 'x'), /"projects\.scripts\.dump" is only for saved copies/],
+    [(p) => (p.env = { NAMESPACE: '{{tenant_password}}' }), /uses \{\{tenant_password\}\}, but there is no login/],
+    [(p) => (p.env = { NAMESPACE: '{{password}}' }), /cannot use \{\{password\}\}/],
+    [(p) => (p.env = ['URL']), /"projects\.url" is the project's connection string, which every variable in env gets/],
+    [(p) => (p.url = 'demo://{{host}}'), /"projects\.url" must use \{\{tenant\}\}: the project's own namespace/],
+    [(p) => (p.env = { bad: 'x' }), /endings of variable names are capitals/],
+  ];
+  for (const [edit, message] of refusals) {
+    const p = base(); edit(p);
+    assert.throws(() => checkDefinition('demo', { ...full(), projects: p }), message, String(message));
+  }
 });
 
 test('a projects section can say how to adopt a database from a container a project ran itself', () => {

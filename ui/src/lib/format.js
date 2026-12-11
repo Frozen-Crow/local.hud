@@ -52,3 +52,14 @@ export function shortPath(path) {
   const parts = path.split('/').filter(Boolean);
   return parts.length <= 2 ? path : `…/${parts.slice(-2).join('/')}`;
 }
+
+/**
+ * What a tool calls one of its project databases, in the forms the page needs:
+ * { one: 'namespace', many: 'namespaces', One: 'Namespace', Many: 'Namespaces' }.
+ */
+export function databaseWords(tool) {
+  const one = tool?.databaseCalled ?? 'database';
+  const many = `${one}s`;
+  const upper = (word) => word.charAt(0).toUpperCase() + word.slice(1);
+  return { one, many, One: upper(one), Many: upper(many) };
+}

@@ -172,7 +172,9 @@ list of what an agent can do.
 
 MongoDB, PostgreSQL, TimescaleDB, pgvector, MySQL, MariaDB, ClickHouse and
 CouchDB go one step further: each project gets a database and login of its own on the shared
-server. A project declares the tool as a
+server. Temporal does the same with a namespace per project (`engine:
+temporal`, no version), which gives the project `TEMPORAL_ADDRESS` and
+`TEMPORAL_NAMESPACE`; a namespace has no login and no saved copy. A project declares the tool as a
 service, and Docker Compose calls `hud` for it on `up`, `stop` and `down`.
 With MongoDB:
 
@@ -342,8 +344,8 @@ hud
 
 ## Not built yet
 
-Namespaces for Temporal, virtual hosts for RabbitMQ and buckets for S3 per
-project through the same Compose service, named snapshots and restore from the page, database names
+Virtual hosts for RabbitMQ and buckets for S3 per project through the same
+Compose service, named snapshots and restore from the page, database names
 that follow the git worktree, two releases of one major version side by side,
 buttons of a tool's own, and starting the HUD at login.
 

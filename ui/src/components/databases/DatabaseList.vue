@@ -6,7 +6,7 @@ import { useClipboard } from '../../composables/useClipboard.js';
 import { useClock } from '../../composables/useClock.js';
 import { useConfirm } from '../../composables/useConfirm.js';
 import { useHud } from '../../composables/useHud.js';
-import { ago, bytes, count, shortPath } from '../../lib/format.js';
+import { ago, bytes, count, databaseWords, shortPath } from '../../lib/format.js';
 import Button from '../ui/Button.vue';
 import Dropdown from '../ui/Dropdown.vue';
 import DropdownItem from '../ui/DropdownItem.vue';
@@ -23,25 +23,34 @@ const { confirm } = useConfirm();
 const now = useClock();
 
 const creating = ref(false);
+const words = computed(() => databaseWords(props.tool));
+// A tool without logins (Temporal) has settings to copy rather than a secret connection string.
+const login = computed(() => props.tool.databaseLogin !== false);
+const saves = computed(() => props.tool.databaseSaves !== false);
 const databases = computed(() => hud.databases(props.tool.id));
 const running = computed(() => props.tool.state === 'running');
 const busy = computed(() => Boolean(props.tool.busy));
 
 async function copyUri(database) {
   const result = await actions.databaseUri(props.tool.id, database.name);
-  if (result) await copy(result.uri, `Connection string for ${database.name} copied`);
+  if (result) await copy(result.uri, `${login.value ? 'Connection string' : 'Settings'} for ${database.name} copied`);
 }
 
 async function remove(database) {
+  const { one } = words.value;
   const yes = await confirm({
-    title: `Delete database ${database.name}?`,
+    title: `Delete ${one} ${database.name}?`,
     body: [
-      `This drops ${database.name} and its login from ${props.tool.name}. It cannot be undone.`,
-      database.savedAt
-        ? `The copy saved in ${database.folder} is not touched, and is loaded again the next time the project comes up.`
-        : 'It has no saved copy, so its data will be gone.',
+      login.value
+        ? `This drops ${database.name} and its login from ${props.tool.name}. It cannot be undone.`
+        : `This deletes ${database.name} and everything in it from ${props.tool.name}. It cannot be undone.`,
+      !saves.value
+        ? `${props.tool.title} keeps no saved copies, so it will be gone.`
+        : database.savedAt
+          ? `The copy saved in ${database.folder} is not touched, and is loaded again the next time the project comes up.`
+          : 'It has no saved copy, so its data will be gone.',
     ],
-    confirmLabel: 'Delete database',
+    confirmLabel: `Delete ${one}`,
     danger: true,
     typeToConfirm: database.name,
   });
@@ -53,19 +62,20 @@ async function remove(database) {
   <div>
     <div class="flex items-center gap-3">
       <p class="flex-1 text-sm text-muted">
-        One database per project, each with a login that can use nothing else on this server.
+        <template v-if="login">One {{ words.one }} per project, each with a login that can use nothing else on this server.</template>
+        <template v-else>One {{ words.one }} per project. {{ tool.title }} has no logins: a {{ words.one }} keeps projects apart, not out.</template>
       </p>
-      <Button v-if="running && !creating" size="sm" @click="creating = true">New database</Button>
+      <Button v-if="running && !creating" size="sm" @click="creating = true">New {{ words.one }}</Button>
     </div>
 
     <NewDatabaseForm v-if="creating" class="mt-3" :tool="tool" @done="creating = false" />
 
     <p v-if="!running" class="mt-4 rounded-md border border-line bg-surface p-4 text-sm text-muted">
-      Start {{ tool.name }} to see and manage its databases.
+      Start {{ tool.name }} to see and manage its {{ words.many }}.
     </p>
 
     <p v-else-if="databases.length === 0" class="mt-4 rounded-md border border-line bg-surface p-4 text-sm text-muted">
-      No databases yet. A project gets one the first time it runs docker compose up with a hud service, or you can
+      No {{ words.many }} yet. A project gets one the first time it runs docker compose up with a hud service, or you can
       create one here.
     </p>
 
@@ -73,10 +83,10 @@ async function remove(database) {
       <table class="w-full min-w-[34rem] text-left text-sm">
         <thead>
           <tr class="border-b border-line font-mono text-[11px] tracking-wide text-muted uppercase">
-            <th class="px-3 py-2 font-medium">Database</th>
+            <th class="px-3 py-2 font-medium">{{ words.One }}</th>
             <th class="px-3 py-2 text-right font-medium whitespace-nowrap capitalize">{{ tool.databaseObjects ?? 'objects' }}</th>
-            <th class="px-3 py-2 text-right font-medium">Size</th>
-            <th class="px-3 py-2 font-medium whitespace-nowrap">Saved copy</th>
+            <th v-if="saves" class="px-3 py-2 text-right font-medium">Size</th>
+            <th v-if="saves" class="px-3 py-2 font-medium whitespace-nowrap">Saved copy</th>
             <th class="px-3 py-2"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
@@ -89,8 +99,8 @@ async function remove(database) {
               </div>
             </td>
             <td class="px-3 py-2.5 text-right align-top whitespace-nowrap text-ink tabular-nums">{{ count(database.objects) }}</td>
-            <td class="px-3 py-2.5 text-right align-top whitespace-nowrap text-ink tabular-nums">{{ bytes(database.bytes) }}</td>
-            <td class="px-3 py-2.5 align-top whitespace-nowrap">
+            <td v-if="saves" class="px-3 py-2.5 text-right align-top whitespace-nowrap text-ink tabular-nums">{{ bytes(database.bytes) }}</td>
+            <td v-if="saves" class="px-3 py-2.5 align-top whitespace-nowrap">
               <template v-if="database.savedAt">
                 <div class="text-ink">{{ ago(database.savedAt, now) }}</div>
                 <div class="mt-0.5 text-[11px] text-muted tabular-nums">{{ bytes(database.savedBytes) }}</div>
@@ -100,6 +110,7 @@ async function remove(database) {
             <td class="px-3 py-2 align-top">
               <div class="flex items-center justify-end gap-1.5">
                 <Button
+                  v-if="saves"
                   size="sm"
                   :disabled="busy || !database.folder || database.objects === 0"
                   :title="database.folder ? 'Save a copy into its project folder now' : ''"
@@ -110,15 +121,15 @@ async function remove(database) {
                 <button
                   type="button"
                   class="grid size-8 place-items-center rounded-md border border-line bg-surface text-muted hover:border-muted hover:text-ink disabled:opacity-40"
-                  :disabled="!database.folder"
-                  :aria-label="`Copy the connection string for ${database.name}`"
-                  title="Copy connection string"
+                  :disabled="login && !database.folder"
+                  :aria-label="`Copy the ${login ? 'connection string' : 'settings'} for ${database.name}`"
+                  :title="login ? 'Copy connection string' : 'Copy settings'"
                   @click="copyUri(database)"
                 >
                   <ClipboardIcon class="size-4" />
                 </button>
                 <Dropdown :label="`More for ${database.name}`">
-                  <DropdownItem danger :disabled="busy" @select="remove(database)">Delete database…</DropdownItem>
+                  <DropdownItem danger :disabled="busy" @select="remove(database)">Delete {{ words.one }}…</DropdownItem>
                 </Dropdown>
               </div>
             </td>

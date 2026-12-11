@@ -170,8 +170,33 @@ export async function ensureNetwork(config) {
   return true;
 }
 
-export function withPlaneLock(home, fn) {
-  return withLock(planeLock(home), fn);
+export function withPlaneLock(home, fn, options) {
+  return withLock(planeLock(home), fn, options);
+}
+
+/**
+ * Wait until a tool is ready, or say why it will not be. Runs without the
+ * plane lock: a tool that takes minutes to become healthy must not hold up
+ * every other start, stop and save.
+ */
+async function waitReady(tool, timeoutMs = 300_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const found = await run('docker', [
+      'container',
+      'inspect',
+      '-f',
+      '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.ExitCode}}',
+      tool.container,
+    ]);
+    const [status, health, exitCode] = found.code === 0 ? found.stdout.trim().split(' ') : ['missing'];
+    if (status === 'running' && (health === 'healthy' || health === 'none')) return;
+    const hint = `Look at: docker logs ${tool.container}`;
+    if (status === 'running' && health === 'unhealthy') throw new HudError(`${tool.service} started but is not healthy`, { hint });
+    if (status === 'exited' || status === 'dead') throw new HudError(`${tool.service} stopped as it started (exit code ${exitCode})`, { hint });
+    if (Date.now() > deadline) throw new HudError(`${tool.service} did not become ready within ${Math.round(timeoutMs / 1000)} seconds`, { hint });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
 }
 
 /**
@@ -205,19 +230,15 @@ export async function ensureInstance(home, config, tool, { force = false, onStar
     onStart?.({ pull: image.code !== 0 });
     writePlaneFile(home, config);
     await ensureNetwork(config);
-    const result = await planeCompose(home, config, [
-      'up',
-      '-d',
-      '--wait',
-      '--wait-timeout',
-      '300',
-      tool.service,
-    ]);
+    // Only the start itself is done under the lock; waiting for the tool to be
+    // ready is not (see waitReady).
+    const result = await planeCompose(home, config, ['up', '-d', tool.service]);
     if (result.code !== 0) {
       throw new HudError(`could not start ${tool.service}: ${tail(result.stderr)}`, {
         hint: `Look at: docker logs ${tool.container}`,
       });
     }
   });
+  await waitReady(tool);
   return false;
 }
