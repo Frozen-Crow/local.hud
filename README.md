@@ -51,6 +51,13 @@ Temporal as a Compose service (`engine: temporal`, see
 [A database per project](#a-database-per-project)) or press **New namespace**
 on Temporal's card, and point the project's `TEMPORAL_NAMESPACE` at it.
 
+**0.3.6 adds MongoDB for tests**: a plain MongoDB on `localhost:27017` with no
+login, for test suites that expect one there and create and drop their own
+databases (a project login can't). It takes the standard port, so stop any
+other MongoDB on 27017 before starting it, and move its data across first if
+you want to keep it: `mongodump --archive` from the old one,
+`mongorestore --archive` into the new one.
+
 **Keycloak keeps its realms in PostgreSQL 18** from 0.3.1.
 Realms made with an earlier version stay in its old built-in database, which
 it no longer reads. Export them first (each realm's **Realm settings**, then
