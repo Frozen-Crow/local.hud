@@ -121,7 +121,7 @@ or a version is a pull request with that one file.
 
 | | Tools |
 | --- | --- |
-| Databases | ClickHouse, CouchDB, InfluxDB 3, MariaDB 12 to 10, MongoDB 8 to 6, MySQL 9 and 8, Neo4j 2026 and 5, pgvector 19 to 16, PostgreSQL 19 to 16, TimescaleDB 18 to 16 |
+| Databases | ClickHouse, CouchDB, InfluxDB 3, MariaDB 12 to 10, MongoDB 8 to 6, MongoDB for tests, MySQL 9 and 8, Neo4j 2026 and 5, pgvector 19 to 16, PostgreSQL 19 to 16, TimescaleDB 18 to 16 |
 | Caches | Dragonfly, Memcached, Redis 8 and 7, Valkey 9 and 8 |
 | Search | Chroma, Elasticsearch 9 and 8, Meilisearch, OpenSearch 3 and 2, Qdrant, SearXNG, Typesense, Weaviate |
 | Messaging | Kafka, Mosquitto (MQTT), NATS, RabbitMQ 4 and 3, Redpanda |

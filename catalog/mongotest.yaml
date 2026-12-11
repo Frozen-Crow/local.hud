@@ -1,0 +1,45 @@
+# MongoDB for test suites: the plain server on the standard port that test
+# suites expect. It has no login and no replica set, so a suite can create and
+# drop as many databases as it likes, which a project login on MongoDB can't.
+name: MongoDB for tests
+summary: A plain mongod on 27017 with no login, for test suites that make their own databases.
+
+category: databases
+model: document
+speaks: [mongodb]
+for: [documents]
+
+# ---- What runs --------------------------------------------------------------
+
+image: mongo:8
+
+# The port every MongoDB driver and test suite uses when given no other.
+ports:
+  mongodb: 27017
+
+# Kept between restarts, like any MongoDB. Nothing in it is meant to last.
+volumes:
+  data: /data/db
+
+service:
+  # The image's config volume holds a keyfile and users, and this has neither.
+  tmpfs: [/data/configdb]
+  # A small cache: test data is small, and the machine runs other databases.
+  command: ["mongod", "--port", "{{port}}", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+  healthcheck:
+    test: ["CMD-SHELL", "mongosh --quiet --port {{port}} --eval 'quit(db.adminCommand({ping: 1}).ok ? 0 : 1)'"]
+
+# ---- What the HUD shows (ui/SPEC.md says where each part appears) -----------
+
+connect:
+  - label: Server
+    value: "{{host}}:{{port}}"
+  - label: URL
+    value: "mongodb://localhost:{{port}}"
+
+usage:
+  intro: >-
+    Test suites can create and drop databases here freely. It has no password,
+    so keep real data in MongoDB, where each project has its own login.
+  environment:
+    MONGODB_URI: "mongodb://{{host}}:{{port}}/test"
